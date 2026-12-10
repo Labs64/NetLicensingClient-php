@@ -9,34 +9,19 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the Transaction Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/transaction-services
- *
- * Transaction is created each time change to  LicenseService licenses happens. For instance licenses are
- * obtained by a licensee, licenses disabled by vendor, licenses deleted, etc. Transaction is created no matter what
- * source has initiated the change to licenses: it can be either a direct purchase of licenses by a licensee via
- * NetLicensing Shop, or licenses can be given to a licensee by a vendor. Licenses can also be assigned implicitly by
- * NetLicensing if it is defined so by a license model (e.g. evaluation license may be given automatically). All these
- * events are reflected in transactions. Of all the transaction handling routines only read-only routines are exposed to
- * the public API, as transactions are only allowed to be created and modified by NetLicensing internally.
- *
- * @package NetLicensing
+ * Transactions: create, read, update, and send order confirmations.
+ * See https://netlicensing.io/wiki/transaction-services
  */
 class TransactionService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new transaction object with given properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/transaction-services#create-transaction
+     * Creates a transaction. Set status (PENDING or CLOSED) and source (SHOP).
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * non-null properties will be taken for the new object, null properties will either stay null, or will
-     * be set to a default value, depending on property.
-     * @param Transaction $transaction
-     *
-     * return the newly created transaction object
-     * @return Transaction|null
+     * @param Transaction $transaction properties of the new transaction
+     * @return Transaction|null the created transaction
      * @throws RestException
      */
     public static function create(Context $context, Transaction $transaction): ?Transaction
@@ -44,102 +29,51 @@ class TransactionService
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::TRANSACTION_ENDPOINT_PATH, $transaction->asPropertiesMap());
 
-        $createdTransaction = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdTransaction = ItemToTransactionConverter::convert($response->items->item[0]);
-            $createdTransaction->exists = true;
-        }
-
-        return $createdTransaction;
+        return self::first($response, [ItemToTransactionConverter::class, 'convert']);
     }
 
     /**
-     * Gets transaction by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/transaction-services#get-transaction
+     * Gets a transaction by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the transaction number
-     * @param $number
-     *
-     * return the transaction
+     * @param string $number transaction number
      * @return Transaction|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the transaction does not exist
      */
     public static function get(Context $context, string $number): ?Transaction
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::TRANSACTION_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::TRANSACTION_ENDPOINT_PATH, $number));
 
-        $transaction = null;
-
-        if (!empty($response->items->item[0])) {
-            $transaction = ItemToTransactionConverter::convert($response->items->item[0]);
-            $transaction->exists = true;
-        }
-
-        return $transaction;
+        return self::first($response, [ItemToTransactionConverter::class, 'convert']);
     }
 
     /**
-     * Returns all transactions of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/transaction-services#transactions-list
+     * Lists the vendor's transactions.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of transaction entities or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "page=0;items=50"
+     * @return Page of Transaction
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::TRANSACTION_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::TRANSACTION_ENDPOINT_PATH, self::filterParams($filter));
 
-        $transactions = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $transaction = ItemToTransactionConverter::convert($item);
-                $transaction->exists = true;
-
-                $transactions[] = $transaction;
-            }
-        }
-
-        return new Page($transactions, $pageNumber, $itemsNumber, $totalPages, $totalItems);
-}
+        return self::page($response, [ItemToTransactionConverter::class, 'convert']);
+    }
 
     /**
-     * Updates transaction properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/transaction-services#update-transaction
+     * Updates a transaction with the properties $transaction holds.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * transaction number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param Transaction $transaction
-     *
-     * return updated transaction.
-     * @return Transaction|null
+     * @param string $number number of the transaction to update
+     * @param Transaction $transaction the properties to change
+     * @return Transaction|null the updated transaction
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -148,15 +82,24 @@ class TransactionService
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::TRANSACTION_ENDPOINT_PATH . '/' . $number, $transaction->asPropertiesMap());
+            ->post($context, self::path(Constants::TRANSACTION_ENDPOINT_PATH, $number), $transaction->asPropertiesMap());
 
-        $updatedTransaction = null;
+        return self::first($response, [ItemToTransactionConverter::class, 'convert']);
+    }
 
-        if (!empty($response->items->item[0])) {
-            $updatedTransaction = ItemToTransactionConverter::convert($response->items->item[0]);
-            $updatedTransaction->exists = true;
-        }
+    /**
+     * Sends the order confirmation e-mail of a transaction to the licensee. Each call sends an e-mail.
+     *
+     * @param Context $context
+     * @param string $number transaction number
+     * @throws MalformedArgumentsException
+     * @throws RestException
+     */
+    public static function sendOrderConfirmation(Context $context, string $number): void
+    {
+        CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
-        return $updatedTransaction;
-      }
+        NetLicensingService::getInstance()->get($context,
+            self::path(Constants::TRANSACTION_ENDPOINT_PATH, $number, Constants::TRANSACTION_ENDPOINT_PATH_SEND_ORDER_CONFIRMATION));
+    }
 }

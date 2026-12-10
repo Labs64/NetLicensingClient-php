@@ -1,24 +1,25 @@
 {
   "name": "labs64/netlicensingclient-php",
-  "description": "PHP wrapper for Labs64 NetLicensing RESTful API",
+  "description": "PHP client for the Labs64 NetLicensing REST API: validate licenses and manage products, licensees and licenses",
   "type": "library",
   "keywords": [
     "NetLicensing",
     "licensing",
     "license",
     "software license",
+    "license validation",
     "licensing model",
-    "license types",
     "license management",
     "licensing as a service",
     "software activation",
     "subscription",
     "floating",
+    "node-locked",
     "pay-per-use",
+    "offline validation",
     "client",
-    "RESTful",
-    "API",
-    "REST"
+    "REST",
+    "API"
   ],
   "homepage": "https://netlicensing.io",
   "license": "Apache-2.0",
@@ -38,23 +39,42 @@
   },
   "require": {
     "php": ">=8.2",
-    "php-curl-class/php-curl-class": "^11.0.0 || ^12.0.0 || ^13.0.0",
-    "robrichards/xmlseclibs": "^3.1.5 || ^4.0.0",
-    "ext-mbstring": "*",
-    "ext-json": "*",
+    "ext-curl": "*",
     "ext-dom": "*",
+    "ext-json": "*",
+    "ext-libxml": "*",
+    "ext-mbstring": "*",
     "ext-openssl": "*",
-    "ext-libxml": "*"
+    "php-curl-class/php-curl-class": "^11.0.0 || ^12.0.0 || ^13.0.0",
+    "robrichards/xmlseclibs": "^3.1.5 || ^4.0.2 || ^5.0.0"
   },
   "require-dev": {
-    "phpunit/phpunit": "^11.5.50",
-    "fakerphp/faker": "^1.23",
-    "wp-cli/php-cli-tools": "^0.12 || ^0.13"
+    "phpunit/phpunit": "^11.5.50 || ^12.5.0 || ^13.5.0",
+    "fakerphp/faker": "^1.24",
+    "wp-cli/php-cli-tools": "^0.13"
   },
   "autoload": {
-    "files": [
-      "netlicensing.php"
+    "classmap": [
+      "common/",
+      "converter/",
+      "entity/",
+      "exception/",
+      "service/",
+      "util/",
+      "vo/"
     ]
+  },
+  "autoload-dev": {
+    "classmap": [
+      "tests/support/"
+    ]
+  },
+  "scripts": {
+    "test": "phpunit",
+    "demo": "cd demo && php NetLicensingDemo.php"
+  },
+  "config": {
+    "sort-packages": true
   },
   "prefer-stable": true
 }

@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 
 class OfflineValidationTest extends TestCase
 {
-    private const RESOURCES = __DIR__ . '/../examples/resources/';
+    private const RESOURCES = __DIR__ . '/fixtures/';
 
     private function context(?string $publicKeyFile = 'rsa_public.pem'): Context
     {

@@ -9,24 +9,18 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the PaymentMethodService Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/payment-method-services
- *
- * @package NetLicensing
+ * Payment methods of the vendor's shop: read and enable or disable them.
+ * See https://netlicensing.io/wiki/payment-method-services
  */
 class PaymentMethodService
 {
+    use ServiceSupport;
+
     /**
-     * Gets payment method by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/payment-method-services#get-payment-method
+     * Gets a payment method by its number, for example "PAYPAL".
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the payment method number
-     * @param $number
-     *
-     * return the payment method
+     * @param string $number payment method number
      * @return PaymentMethod|null
      * @throws MalformedArgumentsException
      * @throws RestException
@@ -36,72 +30,34 @@ class PaymentMethodService
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PAYMENT_METHOD_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::PAYMENT_METHOD_ENDPOINT_PATH, $number));
 
-        $paymentMethod = null;
-
-        if (!empty($response->items->item[0])) {
-            $paymentMethod = ItemToPaymentMethodConverter::convert($response->items->item[0]);
-            $paymentMethod->exists = true;
-        }
-
-        return $paymentMethod;
+        return self::first($response, [ItemToPaymentMethodConverter::class, 'convert']);
     }
 
     /**
-     * Returns payment methods of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/payment-method-services#payment-methods-list
+     * Lists the payment methods.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of payment method entities or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "active=true"
+     * @return Page of PaymentMethod
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PAYMENT_METHOD_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::PAYMENT_METHOD_ENDPOINT_PATH, self::filterParams($filter));
 
-        $paymentMethods = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $paymentMethod = ItemToPaymentMethodConverter::convert($item);
-                $paymentMethod->exists = true;
-
-                $paymentMethods[] = $paymentMethod;
-            }
-        }
-
-        return new Page($paymentMethods, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToPaymentMethodConverter::class, 'convert']);
     }
 
     /**
-     * Updates payment method properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/payment-method-services#update-payment-method
+     * Updates a payment method with the properties $paymentMethod holds, for example active.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the payment method number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param PaymentMethod $paymentMethod
-     *
-     * return updated payment method.
-     * @return PaymentMethod|null
+     * @param string $number payment method number
+     * @param PaymentMethod $paymentMethod the properties to change
+     * @return PaymentMethod|null the updated payment method
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -110,15 +66,8 @@ class PaymentMethodService
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::PAYMENT_METHOD_ENDPOINT_PATH . '/' . $number, $paymentMethod->asPropertiesMap());
+            ->post($context, self::path(Constants::PAYMENT_METHOD_ENDPOINT_PATH, $number), $paymentMethod->asPropertiesMap());
 
-        $paymentMethod = null;
-
-        if (!empty($response->items->item[0])) {
-            $paymentMethod = ItemToPaymentMethodConverter::convert($response->items->item[0]);
-            $paymentMethod->exists = true;
-        }
-
-        return $paymentMethod;
+        return self::first($response, [ItemToPaymentMethodConverter::class, 'convert']);
     }
 }

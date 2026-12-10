@@ -9,26 +9,19 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the Product Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/product-services
- *
- * @package NetLicensing
+ * Products: create, read, update, delete, and resolve promo codes.
+ * See https://netlicensing.io/wiki/product-services
  */
 class ProductService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new product with given properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-services#create-product
+     * Creates a product.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * non-null properties will be taken for the new object, null properties will either stay null, or will
-     * be set to a default value, depending on property.
-     * @param Product $product
-     *
-     * return the newly created product object
-     * @return Product|null
+     * @param Product $product the properties of the new product; NetLicensing generates a number if none is set
+     * @return Product|null the created product
      * @throws RestException
      */
     public static function create(Context $context, Product $product): ?Product
@@ -36,102 +29,51 @@ class ProductService
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::PRODUCT_ENDPOINT_PATH, $product->asPropertiesMap());
 
-        $createdProduct = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdProduct = ItemToProductConverter::convert($response->items->item[0]);
-            $createdProduct->exists = true;
-        }
-
-        return $createdProduct;
+        return self::first($response, [ItemToProductConverter::class, 'convert']);
     }
 
     /**
-     * Gets product by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-services#get-product
+     * Gets a product by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the product number
-     * @param string $number
-     *
-     * return the product object
+     * @param string $number product number
      * @return Product|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the product does not exist
      */
     public static function get(Context $context, string $number): ?Product
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PRODUCT_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::PRODUCT_ENDPOINT_PATH, $number));
 
-        $product = null;
-
-        if (!empty($response->items->item[0])) {
-            $product = ItemToProductConverter::convert($response->items->item[0]);
-            $product->exists = true;
-        }
-
-        return $product;
+        return self::first($response, [ItemToProductConverter::class, 'convert']);
     }
 
     /**
-     * Returns products of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-services#products-list
+     * Lists the vendor's products.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of product entities or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "page=0;items=50"
+     * @return Page of Product
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PRODUCT_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::PRODUCT_ENDPOINT_PATH, self::filterParams($filter));
 
-        $products = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $product = ItemToProductConverter::convert($item);
-                $product->exists = true;
-
-                $products[] = $product;
-            }
-        }
-
-        return new Page($products, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToProductConverter::class, 'convert']);
     }
 
     /**
-     * Updates product properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-services#update-product
+     * Updates a product with the properties $product holds.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * product number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param Product $product
-     *
-     * updated product.
-     * @return Product|null
+     * @param string $number number of the product to update
+     * @param Product $product the properties to change
+     * @return Product|null the updated product
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -140,41 +82,52 @@ class ProductService
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::PRODUCT_ENDPOINT_PATH . '/' . $number, $product->asPropertiesMap());
+            ->post($context, self::path(Constants::PRODUCT_ENDPOINT_PATH, $number), $product->asPropertiesMap());
 
-        $updatedProduct = null;
-
-        if (!empty($response->items->item[0])) {
-            $updatedProduct = ItemToProductConverter::convert($response->items->item[0]);
-            $updatedProduct->exists = true;
-        }
-
-        return $updatedProduct;
+        return self::first($response, [ItemToProductConverter::class, 'convert']);
     }
 
     /**
-     * Deletes product.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-services#delete-product
+     * Deletes a product.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * product number
-     * @param string $number
-     *
-     * if true, any entities that depend on the one being deleted will be deleted too
-     * @param bool $forceCascade
-     *
-     * @throws RestException
+     * @param string $number product number
+     * @param bool $forceCascade also delete the product modules, licensees and everything below them
      * @throws MalformedArgumentsException
+     * @throws RestException
      */
     public static function delete(Context $context, string $number, bool $forceCascade = false): void
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
-        $queryParams[Constants::CASCADE] = ($forceCascade) ? 'true' : 'false';
-
         NetLicensingService::getInstance()
-            ->delete($context, Constants::PRODUCT_ENDPOINT_PATH . '/' . $number, $queryParams);
+            ->delete($context, self::path(Constants::PRODUCT_ENDPOINT_PATH, $number), self::cascadeParams($forceCascade));
+    }
+
+    /**
+     * Finds the discount license template that a promo code stands for.
+     *
+     * @param Context $context
+     * @param string $productNumber product the promo code belongs to
+     * @param string $promoCode the code the customer entered
+     * @param string|float|int|null $cartTotal optional cart total; the discount applies only when it reaches the
+     * template's minimum cart total. Pass a string such as "49.90" to send the exact value.
+     * @return LicenseTemplate|null the discount license template
+     * @throws MalformedArgumentsException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the code is unknown or expired
+     */
+    public static function resolveDiscount(Context $context, string $productNumber, string $promoCode,
+                                           string|float|int|null $cartTotal = null): ?LicenseTemplate
+    {
+        CheckUtils::paramNotEmpty($productNumber, Constants::PRODUCT_NUMBER);
+        CheckUtils::paramNotEmpty($promoCode, Constants::PROMO_CODE);
+
+        $params = is_null($cartTotal) ? [] : [Constants::CART_TOTAL => (string)$cartTotal];
+
+        $response = NetLicensingService::getInstance()->post($context,
+            self::path(Constants::PRODUCT_ENDPOINT_PATH, $productNumber, Constants::PRODUCT_ENDPOINT_PATH_DISCOUNT,
+                $promoCode, Constants::PRODUCT_ENDPOINT_PATH_RESOLVE), $params);
+
+        return self::first($response, [ItemToLicenseTemplateConverter::class, 'convert']);
     }
 }

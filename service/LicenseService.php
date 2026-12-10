@@ -9,37 +9,23 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the License Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/license-services
- *
- * @package NetLicensing
+ * Licenses: create, read, update and delete. A license gives a licensee what its license template defines.
+ * See https://netlicensing.io/wiki/license-services
  */
 class LicenseService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new license object with given properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-services#create-license
+     * Creates a license.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * parent licensee to which the new license is to be added
-     * @param string $licenseeNumber
-     *
-     *  license template that the license is created from
-     * @param string $licenseTemplateNumber
-     *
-     * non-null properties will be taken for the new object, null properties will either stay null, or will
-     * be set to a default value, depending on property.
-     * @param License $license
-     *
-     * For privileged logins specifies transaction for the license creation. For regular logins new
-     * transaction always created implicitly, and the operation will be in a separate transaction.
-     * Transaction is generated with the provided transactionNumber, or, if transactionNumber is null, with
-     * auto-generated number.
-     * @param null|string $transactionNumber
-     *
-     * @return License|null
+     * @param string $licenseeNumber licensee who gets the license
+     * @param string $licenseTemplateNumber license template the license is made from
+     * @param License $license properties of the new license; the template provides the defaults
+     * @param string|null $transactionNumber optional transaction to record the change in; without it NetLicensing
+     * creates a transaction
+     * @return License|null the created license
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -56,105 +42,52 @@ class LicenseService
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::LICENSE_ENDPOINT_PATH, $license->asPropertiesMap());
 
-        $createdLicense = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdLicense = ItemToLicenseConverter::convert($response->items->item[0]);
-            $createdLicense->exists = true;
-        }
-
-        return $createdLicense;
+        return self::first($response, [ItemToLicenseConverter::class, 'convert']);
     }
 
     /**
-     * Gets license by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-services#get-license
+     * Gets a license by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the license number
-     * @param string $number
-     *
+     * @param string $number license number
      * @return License|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the license does not exist
      */
     public static function get(Context $context, string $number): ?License
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::LICENSE_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::LICENSE_ENDPOINT_PATH, $number));
 
-        $license = null;
-
-        if (!empty($response->items->item[0])) {
-            $license = ItemToLicenseConverter::convert($response->items->item[0]);
-            $license->exists = true;
-        }
-
-        return $license;
+        return self::first($response, [ItemToLicenseConverter::class, 'convert']);
     }
 
     /**
-     * Returns licenses of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-services#licenses-list
+     * Lists the vendor's licenses.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param null $filter
-     *
-     * return array of licenses (of all products) or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "licenseeNumber=L001" or "page=0;items=50"
+     * @return Page of License
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::LICENSE_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::LICENSE_ENDPOINT_PATH, self::filterParams($filter));
 
-        $licenses = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $license = ItemToLicenseConverter::convert($item);
-                $license->exists = true;
-
-                $licenses[] = $license;
-            }
-        }
-
-        return new Page($licenses, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToLicenseConverter::class, 'convert']);
     }
 
     /**
-     * Updates license properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-services#update-license
+     * Updates a license with the properties $license holds.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * license number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param License $license
-     *
-     * transaction for the license update. Created implicitly if transactionNumber is null. In this case the
-     * operation will be in a separate transaction.
-     * @param string|null $transactionNumber
-     *
-     * return updated license.
-     * @return License|null
+     * @param string $number number of the license to update
+     * @param License $license the properties to change
+     * @param string|null $transactionNumber optional transaction to record the change in
+     * @return License|null the updated license
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -165,32 +98,17 @@ class LicenseService
         if ($transactionNumber) $license->setProperty(Constants::TRANSACTION_NUMBER, $transactionNumber);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::LICENSE_ENDPOINT_PATH . '/' . $number, $license->asPropertiesMap());
+            ->post($context, self::path(Constants::LICENSE_ENDPOINT_PATH, $number), $license->asPropertiesMap());
 
-        $updatedLicense = null;
-
-        if (!empty($response->items->item[0])) {
-            $updatedLicense = ItemToLicenseConverter::convert($response->items->item[0]);
-            $updatedLicense->exists = true;
-        }
-
-        return $updatedLicense;
+        return self::first($response, [ItemToLicenseConverter::class, 'convert']);
     }
 
     /**
-     * Deletes license.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-services#delete-license
+     * Deletes a license.
      *
-     * When any license is deleted, corresponding transaction is created automatically.
-     *
-     *  determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * license number
-     * @param string $number
-     *
-     * if true, any entities that depend on the one being deleted will be deleted too
-     * @param bool $forceCascade
+     * @param string $number license number
+     * @param bool $forceCascade also delete entities that depend on the license
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -198,9 +116,7 @@ class LicenseService
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
-        $queryParams[Constants::CASCADE] = ((bool)$forceCascade) ? 'true' : 'false';
-
         NetLicensingService::getInstance()
-            ->delete($context, Constants::LICENSE_ENDPOINT_PATH . '/' . $number, $queryParams);
+            ->delete($context, self::path(Constants::LICENSE_ENDPOINT_PATH, $number), self::cascadeParams($forceCascade));
     }
 }

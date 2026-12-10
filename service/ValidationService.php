@@ -11,73 +11,78 @@ namespace NetLicensing;
 use DateTime;
 use DOMDocument;
 use DOMElement;
-use ErrorException;
 use Exception;
 
+/**
+ * Validates licensees online, and offline from a validation file.
+ * See https://netlicensing.io/wiki/licensee-services#validate-licensee
+ */
 class ValidationService
 {
+    use ServiceSupport;
+
     /**
-     * Validates active licenses of the licensee.
+     * Validates the licensee's licenses.
+     *
+     * When the context has a public key and uses API key identification, the response is requested as signed XML
+     * and its signature is checked against the public key. NetLicensing signs the response when the API key has a
+     * private key registered (Token property privateKey).
      *
      * @param Context $context determines the vendor on whose behalf the call is performed
-     *
      * @param string $number licensee number
-     *
-     * @param ValidationParameters $validationParameters optional validation parameters. See ValidationParameters and
-     * licensing model documentation for details.
-     *
-     * @param array $meta optional parameter, receiving messages returned within response <infos> section.
-     *
+     * @param ValidationParameters $validationParameters product number and parameters of the licensing models
+     * @param array $meta receives the entries of the response's infos section
      * @return ValidationResults|null result of the validation
      * @throws MalformedArgumentsException
      * @throws RestException
-     * @throws Exception
+     * @throws BadSignatureException when the signature is missing or does not match the public key
      */
     static public function validate(Context $context, string $number, ValidationParameters $validationParameters, array &$meta = []): ?ValidationResults
     {
-        return self::convertValidationResult(self::retrieveValidationFile($context, $number, $validationParameters), $meta);
+        if (self::checksSignature($context)) {
+            $validationDoc = self::loadValidationFile(self::requestValidation($context, $number, $validationParameters,
+                NetLicensingService::ACCEPT_XML));
+
+            SignatureUtils::check($context, $validationDoc);
+
+            return self::convertValidationResult(self::convertValidationDoc($validationDoc), $meta);
+        }
+
+        return self::convertValidationResult(self::requestValidation($context, $number, $validationParameters), $meta);
     }
 
     /**
-     * Retrieves validation file for the given licensee from the server as response string. The response can be
-     * stored locally for subsequent validation by method {@link validateOffline}, that doesn't require connection to
-     * the server.
+     * Gets a validation file: the validation response as XML, prepared for offline use. Store it and pass it to
+     * validateOffline later, without a connection to NetLicensing. The file is signed when the request is made with
+     * an API key that has a private key registered.
      *
      * @param Context $context determines the vendor on whose behalf the call is performed
-     *
      * @param string $number licensee number
-     *
-     * @param ValidationParameters $validationParameters optional validation parameters. See ValidationParameters and
-     * licensing model documentation for details.
-     *
-     * @return array|mixed|null validation (response), possibly signed, for subsequent use in {@link validateOffline}
+     * @param ValidationParameters $validationParameters product number and parameters of the licensing models
+     * @return string the validation file (XML)
      * @throws MalformedArgumentsException
      * @throws RestException
      */
-    static public function retrieveValidationFile(Context $context, string $number, ValidationParameters $validationParameters): mixed
+    static public function retrieveValidationFile(Context $context, string $number, ValidationParameters $validationParameters): string
     {
-        CheckUtils::paramNotEmpty($number, Constants::NUMBER);
+        $offlineParameters = clone $validationParameters;
+        $offlineParameters->setForOfflineUse(true);
 
-        $urlTemplate = Constants::LICENSEE_ENDPOINT_PATH . '/' . $number . '/' . Constants::LICENSEE_ENDPOINT_PATH_VALIDATE;
-        $queryParams = self::convertValidationParameters($validationParameters);
-
-        return NetLicensingService::getInstance()->post($context, $urlTemplate, $queryParams);
+        return self::requestValidation($context, $number, $offlineParameters, NetLicensingService::ACCEPT_XML);
     }
 
     /**
-     * Perform validation without connecting to the server (offline) using validation file previously retrieved by
-     * {@link retrieveValidationFile}.
+     * Validates from a validation file, without a connection to NetLicensing.
      *
-     * @param Context $context determines the vendor on whose behalf the call is performed
+     * When the context has a public key, the file's signature is checked first. Without a public key the file is
+     * not checked and can be forged: set one in production.
      *
-     * @param $validationFile string  validation file(response) returned by {@link retrieveValidationFile} call
-     *
-     * @param array $meta optional parameter, receiving messages returned within response <infos> section.
-     *
+     * @param Context $context holds the public key; credentials are not needed
+     * @param string $validationFile the XML returned by retrieveValidationFile
+     * @param array $meta receives the entries of the file's infos section
      * @return ValidationResults|null result of the validation
-     * @throws BadSignatureException
-     * @throws MalformedArgumentsException
-     * @throws Exception
+     * @throws BadSignatureException when the signature is missing or does not match the public key
+     * @throws MalformedArgumentsException when the file is empty or not XML
      */
     static public function validateOffline(Context $context, string $validationFile, array &$meta = []): ?ValidationResults
     {
@@ -85,6 +90,29 @@ class ValidationService
 
         SignatureUtils::check($context, $validationDoc);
         return self::convertValidationResult(self::convertValidationDoc($validationDoc), $meta);
+    }
+
+    /**
+     * NetLicensing signs validation responses only for API key identification, so only then is a signature expected.
+     */
+    static private function checksSignature(Context $context): bool
+    {
+        return $context->getPublicKey() !== '' && $context->getSecurityMode() === Constants::APIKEY_IDENTIFICATION;
+    }
+
+    /**
+     * @return mixed the decoded JSON response, or the response text for XML
+     * @throws MalformedArgumentsException
+     * @throws RestException
+     */
+    static private function requestValidation(Context $context, string $number, ValidationParameters $validationParameters,
+                                              string $accept = NetLicensingService::ACCEPT_JSON): mixed
+    {
+        CheckUtils::paramNotEmpty($number, Constants::NUMBER);
+
+        return NetLicensingService::getInstance()->request($context, 'post',
+            self::path(Constants::LICENSEE_ENDPOINT_PATH, $number, Constants::LICENSEE_ENDPOINT_PATH_VALIDATE),
+            self::convertValidationParameters($validationParameters), $accept);
     }
 
     /**
@@ -198,6 +226,14 @@ class ValidationService
             $queryParams[$key] = $value;
         }
 
+        if ($validationParameters->isDryRun()) {
+            $queryParams[Constants::VALIDATION_DRY_RUN] = 'true';
+        }
+
+        if ($validationParameters->isForOfflineUse()) {
+            $queryParams[Constants::VALIDATION_FOR_OFFLINE_USE] = 'true';
+        }
+
         $pmIndex = 0;
 
         foreach ($validationParameters->getParameters() as $productModuleName => $parameters) {
@@ -212,25 +248,28 @@ class ValidationService
     }
 
     /**
-     * @param $validationFile
+     * @param mixed $validationFile the decoded JSON response, or the converted XML validation file
      * @param array $meta
      * @return ValidationResults|null
-     * @throws Exception
      */
     static private function convertValidationResult($validationFile, array &$meta = []): ?ValidationResults
     {
         $validationResults = new ValidationResults();
 
-        if (!empty($validationFile->items->item)) {
-            foreach ($validationFile->items->item as $item) {
-                $array = ItemToArrayConverter::convert($item);
+        foreach ($validationFile->items->item ?? [] as $item) {
+            $array = ItemToArrayConverter::convert($item);
+
+            if (isset($array[Constants::PRODUCT_MODULE_NUMBER])) {
                 $validationResults->setProductModuleValidation($array[Constants::PRODUCT_MODULE_NUMBER], $array);
             }
-
         }
 
         if (!empty($validationFile->ttl)) {
-            $validationResults->setTtl(new DateTime($validationFile->ttl));
+            try {
+                $validationResults->setTtl(new DateTime($validationFile->ttl));
+            } catch (Exception) {
+                // a ttl that is not a date only means the result has no cache time
+            }
         }
 
         if (!empty($validationFile->infos->info)) {

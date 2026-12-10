@@ -1,0 +1,90 @@
+name: PHP Client - CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (PHP ${{ matrix.php-version }}, ${{ matrix.dependencies }} dependencies)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        dependencies: [highest]
+        include:
+          - php-version: '8.2'
+            dependencies: lowest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP ${{ matrix.php-version }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: ${{ matrix.php-version == '8.5' && matrix.dependencies == 'highest' && 'pcov' || 'none' }}
+          extensions: curl, dom, libxml, mbstring, openssl
+          tools: composer:v2
+
+      - name: Validate composer.json
+        run: composer validate --strict
+
+      - name: Locate the Composer cache
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Composer downloads
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: ${{ runner.os }}-composer-${{ matrix.php-version }}-${{ matrix.dependencies }}-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            ${{ runner.os }}-composer-${{ matrix.php-version }}-${{ matrix.dependencies }}-
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-progress --no-interaction ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
+
+      - name: Audit dependencies for known vulnerabilities
+        run: composer audit
+
+      - name: Run tests
+        if: matrix.php-version != '8.5' || matrix.dependencies != 'highest'
+        run: vendor/bin/phpunit
+
+      - name: Run tests with coverage
+        if: matrix.php-version == '8.5' && matrix.dependencies == 'highest'
+        run: vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text
+
+  demo:
+    name: Demo against the live demo account
+    needs: test
+    runs-on: ubuntu-24.04
+    # the demo account is shared: one demo run at a time
+    concurrency: netlicensing-php-demo
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          extensions: curl, dom, libxml, mbstring, openssl
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer update --prefer-dist --no-progress --no-interaction
+
+      - name: Run the demo
+        working-directory: demo
+        run: php NetLicensingDemo.php

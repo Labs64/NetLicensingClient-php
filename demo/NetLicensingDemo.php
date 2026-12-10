@@ -8,6 +8,9 @@
  */
 
 use cli\Table;
+use NetLicensing\Bundle;
+use NetLicensing\BundleService;
+use NetLicensing\Constants;
 use NetLicensing\Context;
 use NetLicensing\Country;
 use NetLicensing\License;
@@ -16,6 +19,8 @@ use NetLicensing\LicenseeService;
 use NetLicensing\LicenseService;
 use NetLicensing\LicenseTemplate;
 use NetLicensing\LicenseTemplateService;
+use NetLicensing\Notification;
+use NetLicensing\NotificationService;
 use NetLicensing\PaymentMethod;
 use NetLicensing\PaymentMethodService;
 use NetLicensing\Product;
@@ -29,6 +34,7 @@ use NetLicensing\Transaction;
 use NetLicensing\TransactionService;
 use NetLicensing\UtilityService;
 use NetLicensing\ValidationParameters;
+use NetLicensing\ValidationService;
 use function cli\err;
 use function cli\line;
 
@@ -72,6 +78,7 @@ class NetLicensingDemo
         $this->listLicenseTypes();
         $this->listLicenseModels();
         $this->listCountries();
+        $this->listCurrencies();
 
         //ProductService
         line('---------------------------- ProductService ----------------------------');
@@ -111,10 +118,19 @@ class NetLicensingDemo
         //LicenseeService
         line('---------------------------- VALIDATE ----------------------------');
         $this->validate();
+        $this->validateDryRun();
 
         //LicenseeService
         line('---------------------------- TRANSFER ----------------------------');
         $this->transfer();
+
+        //BundleService
+        line('---------------------------- BundleService ----------------------------');
+        $this->bundle();
+
+        //NotificationService
+        line('---------------------------- NotificationService ----------------------------');
+        $this->notification();
 
         //TransactionService
         line('---------------------------- TransactionService ----------------------------');
@@ -235,6 +251,24 @@ class NetLicensingDemo
         }
     }
 
+
+    public function listCurrencies()
+    {
+        try {
+            $currencies = UtilityService::listCurrencies($this->context);
+
+            $rows = [];
+            foreach ($currencies as $currency) {
+                $rows[] = [$currency['name']];
+            }
+
+            $this->success('UtilityService::listCurrencies');
+            $this->table(['Currencies'], $rows);
+
+        } catch (Exception $exception) {
+            $this->error('UtilityService::listCurrencies', $exception);
+        }
+    }
 
     public function createProduct()
     {
@@ -806,7 +840,7 @@ class NetLicensingDemo
                 $validation['productModuleNumber'],
                 $validation['productModuleName'],
                 $validation['licensingModel'],
-                ($validation['valid']) ? 'true' : 'false',
+                $validation['valid'],
             ];
 
             $this->success('LicenseeService::validate');
@@ -815,6 +849,105 @@ class NetLicensingDemo
         } catch (Exception $exception) {
             //output
             $this->error('LicenseeService::validate', $exception);
+        }
+    }
+
+    public function validateDryRun()
+    {
+        try {
+            $validationParameters = (new ValidationParameters())
+                ->setProductNumber($this->product->getNumber())
+                ->setDryRun(true);
+
+            $validationResult = ValidationService::validate($this->context, $this->licensee->getNumber(), $validationParameters);
+            $validation = $validationResult->getProductModuleValidation($this->productModule->getNumber());
+
+            $this->success('ValidationService::validate (dry run)');
+            $this->table(['Product Module Number', 'Valid'], [[$validation['productModuleNumber'], $validation['valid']]]);
+
+        } catch (Exception $exception) {
+            $this->error('ValidationService::validate (dry run)', $exception);
+        }
+    }
+
+    public function bundle()
+    {
+        try {
+            $bundle = (new Bundle())
+                ->setNumber($this->faker->bothify('B-########'))
+                ->setName('Demo bundle')
+                ->setPrice(9.99)
+                ->setCurrency('EUR')
+                ->setLicenseTemplateNumbers([$this->licenseeTemplate->getNumber()]);
+
+            $bundle = BundleService::create($this->context, $bundle);
+            $this->success('BundleService::create');
+
+            $bundle = BundleService::get($this->context, $bundle->getNumber());
+            $this->success('BundleService::get');
+
+            $bundle = BundleService::update($this->context, $bundle->getNumber(), (new Bundle())->setDescription('Updated'));
+            $this->success('BundleService::update');
+
+            BundleService::getList($this->context);
+            $this->success('BundleService::getList');
+
+            $licenses = BundleService::obtain($this->context, $bundle->getNumber(), $this->licensee->getNumber());
+            $this->success('BundleService::obtain');
+
+            $this->table(['Bundle', 'License Templates', 'Licenses Obtained'], [[
+                $bundle->getNumber(),
+                implode(', ', $bundle->getLicenseTemplateNumbers()),
+                count($licenses),
+            ]]);
+
+            foreach ($licenses as $license) {
+                LicenseService::delete($this->context, $license->getNumber());
+            }
+
+            BundleService::delete($this->context, $bundle->getNumber());
+            $this->success('BundleService::delete');
+
+        } catch (Exception $exception) {
+            $this->error('BundleService', $exception);
+        }
+    }
+
+    public function notification()
+    {
+        try {
+            $notification = (new Notification())
+                ->setNumber($this->faker->bothify('N-########'))
+                ->setName('Demo webhook')
+                ->setActive(false)
+                ->setProtocol(Constants::NOTIFICATION_PROTOCOL_WEBHOOK)
+                ->setEndpoint('https://example.com/netlicensing-webhook')
+                ->setEvents([Constants::NOTIFICATION_EVENT_LICENSE_CREATED]);
+
+            $notification = NotificationService::create($this->context, $notification);
+            $this->success('NotificationService::create');
+
+            $notification = NotificationService::update($this->context, $notification->getNumber(),
+                (new Notification())->setEvents([Constants::NOTIFICATION_EVENT_LICENSEE_CREATED, Constants::NOTIFICATION_EVENT_LICENSE_CREATED]));
+            $this->success('NotificationService::update');
+
+            NotificationService::get($this->context, $notification->getNumber());
+            $this->success('NotificationService::get');
+
+            NotificationService::getList($this->context);
+            $this->success('NotificationService::getList');
+
+            $this->table(['Notification', 'Events', 'Endpoint'], [[
+                $notification->getNumber(),
+                implode(', ', $notification->getEvents()),
+                $notification->getEndpoint(),
+            ]]);
+
+            NotificationService::delete($this->context, $notification->getNumber());
+            $this->success('NotificationService::delete');
+
+        } catch (Exception $exception) {
+            $this->error('NotificationService', $exception);
         }
     }
 
@@ -1260,7 +1393,7 @@ class NetLicensingDemo
 
         $this->statuses[$apiMethod] = [$apiMethod, 'ERROR', $exception->getMessage()];
 
-        exit();
+        exit(1);
     }
 
     private function table(array $headers, ?array $rows = null)

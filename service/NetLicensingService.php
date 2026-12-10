@@ -9,24 +9,30 @@
 namespace NetLicensing;
 
 use Curl\Curl;
+use DOMDocument;
 use ErrorException;
 
+/**
+ * Sends requests to the NetLicensing REST API. The entity services use it; call it directly only for an operation
+ * this library does not wrap.
+ */
 class NetLicensingService
 {
+    const ACCEPT_JSON = 'application/json';
+    const ACCEPT_XML = 'application/xml';
+    const ACCEPT_HTML = 'text/html';
+
     private static ?NetLicensingService $_instance = null;
 
     /**
-     * @var $curl Curl
+     * @var NetLicensingCurl
      */
     private $curl;
 
-    /**
-     * NetLicensingService constructor.
-     */
     private function __construct()
     {
         $this->curl = new NetLicensingCurl();
-        $this->curl->setHeader('Accept', 'application/json');
+        $this->curl->setHeader('Accept', self::ACCEPT_JSON);
         $this->curl->setUserAgent('NetLicensing/PHP ' . Constants::NETLICENSING_VERSION . '/' . PHP_VERSION . ' (https://netlicensing.io)');
     }
 
@@ -34,9 +40,6 @@ class NetLicensingService
     {
     }
 
-    /**
-     * @return NetLicensingService|null
-     */
     static public function getInstance(): ?NetLicensingService
     {
         if (is_null(self::$_instance)) self::$_instance = new self();
@@ -44,7 +47,7 @@ class NetLicensingService
     }
 
     /**
-     * Return curl object
+     * The curl object that sends the requests.
      *
      * @return Curl|NetLicensingCurl
      */
@@ -54,9 +57,7 @@ class NetLicensingService
     }
 
     /**
-     * Return curl info
-     *
-     * @return object
+     * Details of the last request: status, headers and raw response. Useful for logging and debugging.
      */
     public function lastCurlInfo(): object
     {
@@ -64,41 +65,26 @@ class NetLicensingService
     }
 
     /**
-     * Helper method for performing GET request to NetLicensing API services. Finds and returns first suitable item with
-     * type resultType from the response.
+     * Sends a GET request.
      *
-     * Context for the NetLicensing API call
      * @param Context $context
-     *
-     * the REST URL template
-     * @param $urlTemplate
-     *
-     * The REST query parameters values. May be null if there are no parameters.
-     * @param array $queryParams
-     *
-     * @return mixed|null
+     * @param string $urlTemplate path below the base URL, for example "product/P001"
+     * @param array $queryParams query parameters
+     * @return mixed the decoded JSON response, or null for 204 No Content
      * @throws RestException
      */
-
     public function get(Context $context, $urlTemplate, array $queryParams = [])
     {
         return $this->request($context, 'get', $urlTemplate, $queryParams);
     }
 
     /**
-     * Helper method for performing POST request to NetLicensing API services. Finds and returns first suitable item
-     * with type resultType from the response.
+     * Sends a POST request with form-encoded parameters.
      *
-     * context for the NetLicensing API call
      * @param Context $context
-     *
-     * the REST URL template
-     * @param $urlTemplate
-     *
-     * The REST query parameters values. May be null if there are no parameters.
-     * @param array $queryParams
-     *
-     * @return mixed|null
+     * @param string $urlTemplate path below the base URL
+     * @param array $queryParams form parameters; array values are sent as repeated keys
+     * @return mixed the decoded JSON response, or null for 204 No Content
      * @throws RestException
      */
     public function post(Context $context, $urlTemplate, array $queryParams = [])
@@ -107,18 +93,12 @@ class NetLicensingService
     }
 
     /**
-     * Helper method for performing DELETE request to NetLicensing API services.
+     * Sends a DELETE request.
      *
-     * context for the NetLicensing API call
      * @param Context $context
-     *
-     * the REST URL template
-     * @param $urlTemplate
-     *
-     * The REST query parameters values. May be null if there are no parameters.
-     * @param array $queryParams
-     *
-     * @return mixed|null
+     * @param string $urlTemplate path below the base URL
+     * @param array $queryParams query parameters
+     * @return mixed the decoded JSON response, or null for 204 No Content
      * @throws RestException
      */
     public function delete(Context $context, $urlTemplate, array $queryParams = [])
@@ -127,46 +107,56 @@ class NetLicensingService
     }
 
     /**
+     * Sends a request and returns the response.
+     *
      * @param Context $context
-     * @param $method
-     * @param $urlTemplate
-     * @param array $queryParams
-     * @return mixed|null
-     * @throws RestException
+     * @param string $method get, post or delete
+     * @param string $urlTemplate path below the base URL
+     * @param array $queryParams query parameters (GET, DELETE) or form parameters (POST)
+     * @param string $accept media type to ask for: ACCEPT_JSON, ACCEPT_XML or ACCEPT_HTML
+     * @return mixed for JSON the decoded response object, otherwise the response text; null for 204 No Content
+     * @throws RestException when the request fails or NetLicensing answers with an error
      */
-    public function request(Context $context, $method, $urlTemplate, array $queryParams = [])
+    public function request(Context $context, $method, $urlTemplate, array $queryParams = [], string $accept = self::ACCEPT_JSON)
     {
         $restUrl = $context->getBaseUrl() . preg_replace('#/+#', '/', '/' . $urlTemplate);
 
-        // validate http method
         $this->validateMethod($method);
-
-        // validate context
         $this->validateBaseUrl($context);
-
-        // validate baseUrl +  urlTemplate
         $this->validateRestUrl($restUrl);
 
-        // configure
         $this->configure($context);
+        $this->curl->setHeader('Accept', $accept);
 
-        // set vendor
         if ($context->getVendorNumber()) {
             $queryParams[Constants::VENDOR_NUMBER] = $context->getVendorNumber();
         }
 
-        $response = $this->curl->{$method}($restUrl, $queryParams);
+        $response = $this->curl->{strtolower($method)}($restUrl, $queryParams);
+        $status = $this->getStatusCode();
 
-        switch ($this->getStatusCode()) {
-            case 200:
-                return $response;
-            case 204:
-                return null;
-            default:
-                throw new RestException(sprintf("Unsupported response status code %s: %s",
-                    $this->getStatusCode(), $this->getReasonPhrase($response)));
-
+        if ($status === 0) {
+            throw new RestException(sprintf('No response from %s: %s', $restUrl, $this->curl->curlErrorMessage ?: 'unknown error'));
         }
+
+        if ($status === 204) {
+            return null;
+        }
+
+        if ($status !== 200) {
+            throw $this->errorFromResponse($status, $response);
+        }
+
+        if ($accept !== self::ACCEPT_JSON) {
+            return (string)$this->curl->rawResponse;
+        }
+
+        if (!is_object($response)) {
+            throw new RestException(sprintf('Response from %s is not NetLicensing JSON (Content-Type: %s)',
+                $restUrl, $this->curl->responseHeaders['Content-Type'] ?? 'none'), $status);
+        }
+
+        return $response;
     }
 
     /**
@@ -186,7 +176,6 @@ class NetLicensingService
      */
     protected function validateBaseUrl(Context $context): void
     {
-
         if (!$context->getBaseUrl()) {
             throw new RestException('Base url must be specified');
         }
@@ -211,6 +200,8 @@ class NetLicensingService
     }
 
     /**
+     * Sets credentials and timeout of the context on the shared curl object.
+     *
      * @param Context $context
      * @throws RestException
      */
@@ -239,18 +230,78 @@ class NetLicensingService
             default:
                 throw new RestException("Unknown security mode");
         }
+
+        $this->curl->setTimeout($context->getTimeout());
     }
 
     private function getStatusCode(): int
     {
-        return $this->curl->httpStatusCode;
+        return (int)$this->curl->httpStatusCode;
     }
 
-    private function getReasonPhrase($response): string
+    /**
+     * Builds the exception for an error response. NetLicensing describes errors in the infos section, in JSON or
+     * XML; some errors (for example of the pricing table) come as an HTML page and have no error id.
+     */
+    private function errorFromResponse(int $status, $response): RestException
     {
-        return !empty($response->infos->info[0]->value)
-            ? $response->infos->info[0]->value
-            : '';
+        $infos = $this->readInfos($response, (string)$this->curl->rawResponse);
+
+        $error = null;
+        foreach ($infos as $info) {
+            if (strtoupper($info->type ?? '') === 'ERROR') {
+                $error = $info;
+                break;
+            }
+        }
+        $error = $error ?? ($infos[0] ?? null);
+
+        $errorId = isset($error->id) && $error->id !== '' ? (string)$error->id : null;
+        $message = isset($error->value) && $error->value !== '' ? (string)$error->value : 'Request failed';
+
+        return new RestException(sprintf('%s%s (HTTP %d)', $errorId ? $errorId . ': ' : '', $message, $status),
+            $status, null, $errorId, $infos);
+    }
+
+    /**
+     * @return object[] entries of the infos section, each with id, type and value
+     */
+    private function readInfos($response, string $rawResponse): array
+    {
+        if (is_object($response) && isset($response->infos->info) && is_array($response->infos->info)) {
+            return $response->infos->info;
+        }
+
+        $json = json_decode($rawResponse);
+        if (is_object($json) && isset($json->infos->info) && is_array($json->infos->info)) {
+            return $json->infos->info;
+        }
+
+        if (!str_starts_with(ltrim($rawResponse), '<')) {
+            return [];
+        }
+
+        $useInternalErrors = libxml_use_internal_errors(true);
+        try {
+            $document = new DOMDocument();
+            if (!$document->loadXML($rawResponse, LIBXML_NONET)) {
+                return [];
+            }
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($useInternalErrors);
+        }
+
+        $infos = [];
+        foreach ($document->getElementsByTagNameNS('*', 'info') as $info) {
+            $infos[] = (object)[
+                'id' => $info->getAttribute('id'),
+                'type' => $info->getAttribute('type'),
+                'value' => $info->textContent,
+            ];
+        }
+
+        return $infos;
     }
 
     /**

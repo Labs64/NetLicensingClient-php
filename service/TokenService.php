@@ -9,131 +9,79 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the Token Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/token-services
- *
- * @package NetLicensing
+ * Tokens: API keys, shop links, customer portal links and short-lived access tokens.
+ * See https://netlicensing.io/wiki/token-services
  */
 class TokenService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new token.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/token-services#create-token
+     * Creates a token. Set tokenType to DEFAULT, APIKEY, SHOP or ACTION (see Constants::TOKEN_TYPE_*).
+     * A SHOP token has a shopURL, an ACTION token with action=licenseeLogin a customerPortalURL.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param Token $token
-     *
-     * return created token
-     * @return Token|null
-     * @throws RestException
+     * @param Token $token properties of the new token
+     * @return Token|null the created token
+     * @throws RestException with HTTP 403 when an API key that is not ROLE_APIKEY_ADMIN asks for another type than
+     * SHOP or ACTION
      */
     public static function create(Context $context, Token $token): ?Token
     {
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::TOKEN_ENDPOINT_PATH, $token->asPropertiesMap());
 
-        $createdToken = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdToken = ItemToTokenConverter::convert($response->items->item[0]);
-            $createdToken->exists = true;
-        }
-
-        return $createdToken;
+        return self::first($response, [ItemToTokenConverter::class, 'convert']);
     }
 
     /**
-     * Gets token by its number..See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/token-services#get-token
+     * Gets a token by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the token number
-     * @param string $number
-     *
-     * return the token
+     * @param string $number token number
      * @return Token|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the token does not exist
      */
     public static function get(Context $context, string $number): ?Token
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::TOKEN_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::TOKEN_ENDPOINT_PATH, $number));
 
-        $token = null;
-
-        if (!empty($response->items->item[0])) {
-            $token = ItemToTokenConverter::convert($response->items->item[0]);
-            $token->exists = true;
-        }
-
-        return $token;
+        return self::first($response, [ItemToTokenConverter::class, 'convert']);
     }
 
     /**
-     * Returns tokens of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/token-services#tokens-list
+     * Lists the vendor's tokens.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of token entities or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "tokenType=APIKEY"
+     * @return Page of Token
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::TOKEN_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::TOKEN_ENDPOINT_PATH, self::filterParams($filter));
 
-        $tokens = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $token = ItemToTokenConverter::convert($item);
-                $token->exists = true;
-
-                $tokens[] = $token;
-            }
-        }
-
-        return new Page($tokens, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToTokenConverter::class, 'convert']);
     }
 
     /**
-     * Delete token by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/token-services#delete-token
+     * Deletes a token.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     *  the token number
-     * @param string $number
-     *
+     * @param string $number token number
      * @throws MalformedArgumentsException
      * @throws RestException
      */
-    public static function delete(Context $context, string $number)
+    public static function delete(Context $context, string $number): void
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         NetLicensingService::getInstance()
-            ->delete($context, Constants::TOKEN_ENDPOINT_PATH . '/' . $number);
+            ->delete($context, self::path(Constants::TOKEN_ENDPOINT_PATH, $number));
     }
 }

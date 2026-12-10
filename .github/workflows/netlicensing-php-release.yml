@@ -40,4 +40,4 @@ jobs:
             exit 1
           fi
           gh release create "$VERSION" --target "$GITHUB_SHA" \
-            --title "Labs64 NetLicensing PHP Client v$VERSION" --generate-notes
+            --title "$VERSION" --generate-notes

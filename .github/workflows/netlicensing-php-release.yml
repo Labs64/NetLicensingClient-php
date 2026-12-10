@@ -1,0 +1,43 @@
+name: PHP Client - Release
+
+# Creates the GitHub release and tag of the version in common/Constants.php, with release notes generated from
+# the pull requests merged since the previous release. Packagist picks up the new tag through its webhook.
+# Start it by hand on master after the version was bumped.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/netlicensing-php-ci.yml
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n "s/.*const NETLICENSING_VERSION = '\(.*\)';.*/\1/p" common/Constants.php)
+          [ -n "$version" ] || { echo "No version found in common/Constants.php"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION exists already: bump NETLICENSING_VERSION in common/Constants.php"
+            exit 1
+          fi
+          gh release create "$VERSION" --target "$GITHUB_SHA" \
+            --title "Labs64 NetLicensing PHP Client v$VERSION" --generate-notes

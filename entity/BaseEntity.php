@@ -8,8 +8,8 @@
 
 namespace NetLicensing;
 
+use BadMethodCallException;
 use Exception;
-use phpDocumentor\Reflection\Types\Boolean;
 
 /**
  * Defines properties common to all (or most) of other entities.
@@ -143,16 +143,15 @@ abstract class BaseEntity
             array_unshift($parameters, $key);
 
             //call getAttribute
-            if ($methodParts[0] == 'get'){
+            if ($methodParts[0] == 'get') {
                 return $this->getProperty(...$parameters);
-            };
+            }
 
             //call setAttribute
             return $this->setProperty(...$parameters);
         }
 
-        //trigger error if method undefined
-        trigger_error('Call to undefined method ' . __CLASS__ . '::' . $method . '()', E_USER_ERROR);
+        throw new BadMethodCallException('Call to undefined method ' . static::class . '::' . $method . '()');
     }
 
     /**

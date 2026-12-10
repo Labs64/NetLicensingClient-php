@@ -353,10 +353,10 @@ trait Properties
             case 'boolean_string':
                 return ($value && $value !== 'false') ? 'true' : 'false';
             case 'object':
-                return json_decode($value, false);
             case 'array':
             case 'json':
-                return json_decode($value, true);
+                // stored as JSON text, the form NetLicensing keeps it in; decoded when read
+                return is_string($value) ? $value : json_encode($value);
             case 'datetime':
                 return $this->asDateTime($value);
             default:

@@ -26,7 +26,6 @@
             <directory suffix=".php">./service</directory>
             <directory suffix=".php">./util</directory>
             <directory suffix=".php">./vo</directory>
-            <file>netlicensing.php</file>
         </include>
     </source>
 </phpunit>

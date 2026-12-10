@@ -9,29 +9,20 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the ProductModule Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/license-template-services
- *
- * @package NetLicensing
+ * License templates: create, read, update and delete. A license template defines what a license grants and costs.
+ * See https://netlicensing.io/wiki/license-template-services
  */
 class LicenseTemplateService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new license template object with given properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-template-services#create-license-template
+     * Creates a license template.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * parent product module to which the new license template is to be added
-     * @param string $productModuleNumber
-     *
-     * non-null properties will be taken for the new object, null properties will either stay null, or will
-     * be set to a default value, depending on property.
-     * @param LicenseTemplate $licenseTemplate
-     *
-     * the newly created license template object
-     * @return LicenseTemplate|null
+     * @param string $productModuleNumber product module the template belongs to
+     * @param LicenseTemplate $licenseTemplate the properties of the new template; licenseType is required
+     * @return LicenseTemplate|null the created license template
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -44,135 +35,70 @@ class LicenseTemplateService
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, $licenseTemplate->asPropertiesMap());
 
-        $createdLicenseTemplate = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdLicenseTemplate = ItemToLicenseTemplateConverter::convert($response->items->item[0]);
-            $createdLicenseTemplate->exists = true;
-        }
-
-        return $createdLicenseTemplate;
+        return self::first($response, [ItemToLicenseTemplateConverter::class, 'convert']);
     }
 
     /**
-     * Gets license template by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-template-services#get-license-template
+     * Gets a license template by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the license template number
-     * @param string $number
-     *
-     * return the license template object
+     * @param string $number license template number
      * @return LicenseTemplate|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the template does not exist
      */
     public static function get(Context $context, string $number): ?LicenseTemplate
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, $number));
 
-        $licenseTemplate = null;
-
-        if (!empty($response->items->item[0])) {
-            $licenseTemplate = ItemToLicenseTemplateConverter::convert($response->items->item[0]);
-            $licenseTemplate->exists = true;
-        }
-
-        return $licenseTemplate;
+        return self::first($response, [ItemToLicenseTemplateConverter::class, 'convert']);
     }
 
     /**
-     * Returns all license templates of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-template-services#license-templates-list
+     * Lists the vendor's license templates.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of license templates (of all products/modules) or null/empty list if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "productModuleNumber=M001" or "page=0;items=50"
+     * @return Page of LicenseTemplate
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, self::filterParams($filter));
 
-        $licenseTemplates = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $licenseTemplate = ItemToLicenseTemplateConverter::convert($item);
-                $licenseTemplate->exists = true;
-
-                $licenseTemplates[] = $licenseTemplate;
-            }
-        }
-
-        return new Page($licenseTemplates, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToLicenseTemplateConverter::class, 'convert']);
     }
 
     /**
-     * Updates license template properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/license-template-services#update-license-template
+     * Updates a license template with the properties $licenseTemplate holds.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * license template number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param LicenseTemplate $licenseTemplate
-     *
-     * updated license template.
-     * @return LicenseTemplate|null
-     * @throws RestException
+     * @param string $number number of the template to update
+     * @param LicenseTemplate $licenseTemplate the properties to change
+     * @return LicenseTemplate|null the updated license template
      * @throws MalformedArgumentsException
+     * @throws RestException
      */
     public static function update(Context $context, string $number, LicenseTemplate $licenseTemplate): ?LicenseTemplate
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH . '/' . $number, $licenseTemplate->asPropertiesMap());
+            ->post($context, self::path(Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, $number), $licenseTemplate->asPropertiesMap());
 
-        $updatedLicenseTemplate = null;
-
-        if (!empty($response->items->item[0])) {
-            $updatedLicenseTemplate = ItemToLicenseTemplateConverter::convert($response->items->item[0]);
-            $updatedLicenseTemplate->exists = true;
-        }
-
-        return $updatedLicenseTemplate;
+        return self::first($response, [ItemToLicenseTemplateConverter::class, 'convert']);
     }
 
     /**
-     * Deletes license template.See NetLicensingAPI JavaDoc for details:
-     * https://netlicensing.io/wiki/license-template-services#delete-license-template
+     * Deletes a license template.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * license template number
-     * @param string $number
-     *
-     * if true, any entities that depend on the one being deleted will be deleted too
-     * @param bool $forceCascade
-     *
+     * @param string $number license template number
+     * @param bool $forceCascade also delete the licenses made from it
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -180,9 +106,7 @@ class LicenseTemplateService
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
-        $queryParams[Constants::CASCADE] = ($forceCascade) ? 'true' : 'false';
-
         NetLicensingService::getInstance()
-            ->delete($context, Constants::LICENSE_TEMPLATE_ENDPOINT_PATH . '/' . $number, $queryParams);
+            ->delete($context, self::path(Constants::LICENSE_TEMPLATE_ENDPOINT_PATH, $number), self::cascadeParams($forceCascade));
     }
 }

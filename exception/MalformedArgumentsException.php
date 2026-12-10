@@ -8,12 +8,9 @@
 
 namespace NetLicensing;
 
-use Exception;
-
-class MalformedArgumentsException extends Exception
+/**
+ * A method was called with a missing or invalid argument. Nothing was sent to NetLicensing.
+ */
+class MalformedArgumentsException extends NetLicensingException
 {
-    public function __toString()
-    {
-        return get_class($this) . ": [" . $this->getCode() . "]: " . $this->getMessage() . "\n";
-    }
 }

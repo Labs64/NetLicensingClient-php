@@ -8,12 +8,14 @@
 
 namespace NetLicensing;
 
+use BadMethodCallException;
+
 /**
  * Class Context
  *
  * Provides calling context for the NetLicensing API calls.
  * The Context object may differ depending on the level at which NetLicensing API is called.
- * For the internal Java NetLicensing API the Context provides information about the targeted Vendor.
+ * Holds the server URL, the credentials, the optional public key for signed validation and the request timeout.
  *
  * @property string $baseUrl
  * Server URL base of the NetLicensing RESTful API. Normally should be "https://go.netlicensing.io".
@@ -73,6 +75,13 @@ class Context
     protected string $securityMode = Constants::BASIC_AUTHENTICATION;
 
     private string $publicKey = '';
+
+    /**
+     * Default request timeout in seconds.
+     */
+    const DEFAULT_TIMEOUT = 30;
+
+    private int $timeout = self::DEFAULT_TIMEOUT;
 
     /**
      * The context values.
@@ -162,6 +171,27 @@ class Context
     }
 
     /**
+     * Sets how long a request may take, in seconds, before it fails with a RestException. Default: 30.
+     *
+     * @param int $seconds
+     * @return $this
+     */
+    public function setTimeout(int $seconds): Context
+    {
+        if ($seconds < 1) {
+            throw new \InvalidArgumentException('Timeout must be at least 1 second');
+        }
+
+        $this->timeout = $seconds;
+        return $this;
+    }
+
+    public function getTimeout(): int
+    {
+        return $this->timeout;
+    }
+
+    /**
      * Dynamically retrieve values on the context.
      *
      * @param string $key
@@ -212,6 +242,7 @@ class Context
      * @param string $method
      * @param array $parameters
      * @return mixed
+     * @throws BadMethodCallException for a method that is neither a getter nor a setter
      */
     public function __call(string $method, array $parameters)
     {
@@ -239,7 +270,6 @@ class Context
             return $this->setValue(...$parameters);
         }
 
-        //trigger error if method undefined
-        trigger_error('Call to undefined method ' . __CLASS__ . '::' . $method . '()', E_USER_ERROR);
+        throw new BadMethodCallException('Call to undefined method ' . __CLASS__ . '::' . $method . '()');
     }
 }

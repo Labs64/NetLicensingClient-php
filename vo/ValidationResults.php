@@ -11,21 +11,16 @@ namespace NetLicensing;
 use DateTime;
 
 /**
- *
- * @property string $productModuleNumber
- * @property boolean $valid
- * @property int $remainingQuantity
- * @property string $productModuleName
- * @property string $licensingModel
- *
- * @property
+ * Result of a licensee validation: one array of properties per product module, keyed by product module number.
+ * Each array holds at least "valid" ("true" or "false"), "productModuleNumber", "productModuleName" and
+ * "licensingModel"; the licensing model adds its own properties and lists.
  *
  * @package NetLicensing
  */
 class ValidationResults
 {
     protected array $validators = [];
-    protected DateTime  $ttl;
+    protected ?DateTime $ttl = null;
 
     public function getValidations(): array
     {
@@ -45,29 +40,25 @@ class ValidationResults
 
     public function __toString(): string
     {
-        $data = 'ValidationResult [';
+        $modules = [];
 
         foreach ($this->validators as $productModuleNumber => $validator) {
-            $data .= 'ProductModule<';
-            $data .= $productModuleNumber;
-            $data .= '>';
+            $values = [];
 
-            foreach ($validator as $key => $value) {
-                $data .= $key . '=' . $value;
+            foreach ((array)$validator as $key => $value) {
+                $values[] = $key . '=' . (is_scalar($value) ? $value : json_encode($value));
             }
 
-            if ($validator != end($validator)) {
-                $data .= ',';
-            }
+            $modules[] = 'ProductModule<' . $productModuleNumber . '>{' . implode(', ', $values) . '}';
         }
 
-        $data .= ']';
-
-        return $data;
+        return 'ValidationResult [' . implode(', ', $modules) . ']';
     }
 
-
-    public function getTtl(): DateTime
+    /**
+     * Time until which the result may be cached, or null when the response named none.
+     */
+    public function getTtl(): ?DateTime
     {
         return $this->ttl;
     }

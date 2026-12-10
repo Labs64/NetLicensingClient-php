@@ -9,108 +9,73 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the Utility Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/utility-services
- * @package NetLicensing
+ * Reference data: licensing models, license types, countries and currencies.
+ * See https://netlicensing.io/wiki/utility-services
  */
 class UtilityService
 {
+    use ServiceSupport;
+
     /**
-     * Returns all license types. See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/utility-services#license-types-list
+     * Lists the license types. Each entry is an array with the key "name", for example ['name' => 'FEATURE'].
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * array of available license types or empty array if nothing found.
-     * @return Page
+     * @return Page of array
      * @throws RestException
      */
     public static function listLicenseTypes(Context $context): Page
     {
-        $response = NetLicensingService::getInstance()
-            ->get($context, Constants::UTILITY_ENDPOINT_PATH . '/' . Constants::UTILITY_ENDPOINT_PATH_LICENSE_TYPES);
-
-        $licenseTypes = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $licenseTypes[] = ItemToArrayConverter::convert($item);
-            }
-        }
-
-        return new Page($licenseTypes, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::listNames($context, Constants::UTILITY_ENDPOINT_PATH_LICENSE_TYPES);
     }
 
     /**
-     * Returns all license models. See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/utility-services#licensing-models-list
+     * Lists the licensing models. Each entry is an array with the key "name", for example ['name' => 'Subscription'].
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * array of available license models or empty array if nothing found.
-     * @return Page
+     * @return Page of array
      * @throws RestException
      */
     public static function listLicensingModels(Context $context): Page
     {
-        $response = NetLicensingService::getInstance()
-            ->get($context, Constants::UTILITY_ENDPOINT_PATH . '/' . Constants::UTILITY_ENDPOINT_PATH_LICENSING_MODELS);
-
-        $licensingModels = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $licensingModels[] = ItemToArrayConverter::convert($item);
-            }
-        }
-
-        return new Page($licensingModels, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::listNames($context, Constants::UTILITY_ENDPOINT_PATH_LICENSING_MODELS);
     }
 
     /**
-     * Returns all countries.
+     * Lists the countries with their VAT rate.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * @return Page
+     * @param string|null $filter optional filter
+     * @return Page of Country
      * @throws RestException
      */
     public static function listCountries(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
+        $response = NetLicensingService::getInstance()->get($context,
+            self::path(Constants::UTILITY_ENDPOINT_PATH, Constants::UTILITY_ENDPOINT_PATH_COUNTRIES), self::filterParams($filter));
 
+        return self::page($response, [ItemToCountryConverter::class, 'convert']);
+    }
+
+    /**
+     * Lists the currencies prices can use. Each entry is an array with the key "name", for example ['name' => 'EUR'].
+     *
+     * @param Context $context
+     * @return Page of array
+     * @throws RestException
+     */
+    public static function listCurrencies(Context $context): Page
+    {
+        return self::listNames($context, Constants::UTILITY_ENDPOINT_PATH_CURRENCIES);
+    }
+
+    /**
+     * @throws RestException
+     */
+    private static function listNames(Context $context, string $endpoint): Page
+    {
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::UTILITY_ENDPOINT_PATH . '/' . Constants::UTILITY_ENDPOINT_PATH_COUNTRIES, $queryParams);
+            ->get($context, self::path(Constants::UTILITY_ENDPOINT_PATH, $endpoint));
 
-        $countries = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $country = ItemToCountryConverter::convert($item);
-                $country->exists = true;
-
-                $countries[] = $country;
-            }
-        }
-
-        return new Page($countries, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToArrayConverter::class, 'convert']);
     }
 }

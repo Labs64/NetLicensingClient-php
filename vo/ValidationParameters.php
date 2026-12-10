@@ -9,11 +9,17 @@
 namespace NetLicensing;
 
 
+/**
+ * Parameters of a licensee validation: the product, properties for an auto-created licensee, dry run, and the
+ * parameters each product module's licensing model needs (see setProductModuleValidationParameters).
+ */
 class ValidationParameters
 {
-    protected string $productNumber;
+    protected ?string $productNumber = null;
     protected array $licenseeProperties = [];
     protected array $parameters = [];
+    protected bool $dryRun = false;
+    protected bool $forOfflineUse = false;
 
     /**
      * Sets the target product
@@ -30,7 +36,7 @@ class ValidationParameters
         return $this;
     }
 
-    public function getProductNumber(): string
+    public function getProductNumber(): ?string
     {
         return $this->productNumber;
     }
@@ -118,11 +124,51 @@ class ValidationParameters
         return is_string($value) ? $value : null;
     }
 
+    /**
+     * Runs the validation without saving changes on the server.
+     *
+     * @param bool $dryRun
+     * @return $this
+     */
+    public function setDryRun(bool $dryRun): ValidationParameters
+    {
+        $this->dryRun = $dryRun;
+
+        return $this;
+    }
+
+    public function isDryRun(): bool
+    {
+        return $this->dryRun;
+    }
+
+    /**
+     * Asks for a response prepared for offline validation. ValidationService::retrieveValidationFile sets it.
+     *
+     * @param bool $forOfflineUse
+     * @return $this
+     */
+    public function setForOfflineUse(bool $forOfflineUse): ValidationParameters
+    {
+        $this->forOfflineUse = $forOfflineUse;
+
+        return $this;
+    }
+
+    public function isForOfflineUse(): bool
+    {
+        return $this->forOfflineUse;
+    }
+
     public function getParameters(): array
     {
         return $this->parameters;
     }
 
+    /**
+     * @param string $productModuleNumber
+     * @return array the parameters set for the product module
+     */
     public function getProductModuleValidationParameters(string $productModuleNumber): array
     {
         if (empty($this->parameters[$productModuleNumber])) {
@@ -131,6 +177,21 @@ class ValidationParameters
         return $this->parameters[$productModuleNumber];
     }
 
+    /**
+     * Adds parameters of the licensing model of one product module, for example:
+     *
+     *     // Floating: check out a session
+     *     ['sessionId' => 'session-1', 'action' => 'checkOut']
+     *     // NodeLocked: bind to a machine
+     *     ['nodeSecret' => 'machine-fingerprint']
+     *     // PayPerUse: count usage
+     *     ['usedQuantity' => 1]
+     *
+     * A key already set for the module keeps its first value.
+     *
+     * @param string $productModuleNumber
+     * @param array $productModuleParameters parameter name => value; see Constants::VALIDATION_*
+     */
     public function setProductModuleValidationParameters(string $productModuleNumber, array $productModuleParameters): void
     {
         if (empty($this->parameters[$productModuleNumber])) {

@@ -9,29 +9,20 @@
 namespace NetLicensing;
 
 /**
- * PHP representation of the ProductModule Service. See NetLicensingAPI for details:
- * https://netlicensing.io/wiki/product-module-services
- *
- * @package NetLicensing
+ * Product modules: create, read, update and delete. A product module sets the licensing model.
+ * See https://netlicensing.io/wiki/product-module-services
  */
 class ProductModuleService
 {
+    use ServiceSupport;
+
     /**
-     * Creates new product module object with given properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-module-services#create-product-module
+     * Creates a product module.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * parent product to which the new product module is to be added
-     * @param string $productNumber
-     *
-     * non-null properties will be taken for the new object, null properties will either stay null, or will
-     * be set to a default value, depending on property.
-     * @param ProductModule $productModule
-     *
-     * the newly created product module object
-     * @return ProductModule|null
+     * @param string $productNumber product the module belongs to
+     * @param ProductModule $productModule the properties of the new module; licensingModel is required
+     * @return ProductModule|null the created product module
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -44,102 +35,51 @@ class ProductModuleService
         $response = NetLicensingService::getInstance()
             ->post($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH, $productModule->asPropertiesMap());
 
-        $createdProductModule = null;
-
-        if (!empty($response->items->item[0])) {
-            $createdProductModule = ItemToProductModuleConverter::convert($response->items->item[0]);
-            $createdProductModule->exists = true;
-        }
-
-        return $createdProductModule;
+        return self::first($response, [ItemToProductModuleConverter::class, 'convert']);
     }
 
     /**
-     * Gets product module by its number.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-module-services#get-product-module
+     * Gets a product module by its number.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * the product module number
-     * @param string $number
-     *
-     * return the product module object
+     * @param string $number product module number
      * @return ProductModule|null
      * @throws MalformedArgumentsException
-     * @throws RestException
+     * @throws RestException with error id NotFoundException (HTTP 400) when the module does not exist
      */
     public static function get(Context $context, string $number): ?ProductModule
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH . '/' . $number);
+            ->get($context, self::path(Constants::PRODUCT_MODULE_ENDPOINT_PATH, $number));
 
-        $productModule = null;
-
-        if (!empty($response->items->item[0])) {
-            $productModule = ItemToProductModuleConverter::convert($response->items->item[0]);
-            $productModule->exists = true;
-        }
-
-        return $productModule;
+        return self::first($response, [ItemToProductModuleConverter::class, 'convert']);
     }
 
     /**
-     * Returns all product modules of a vendor.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-module-services#product-modules-list
+     * Lists the vendor's product modules.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * reserved for the future use, must be omitted / set to NULL
-     * @param string|null $filter
-     *
-     * array of product modules entities or empty array if nothing found.
-     * @return Page
+     * @param string|null $filter optional filter, for example "productNumber=P001" or "page=0;items=50"
+     * @return Page of ProductModule
      * @throws RestException
      */
     public static function getList(Context $context, ?string $filter = null): Page
     {
-        $queryParams = (!is_null($filter)) ? [Constants::FILTER => $filter] : [];
-
         $response = NetLicensingService::getInstance()
-            ->get($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH, $queryParams);
+            ->get($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH, self::filterParams($filter));
 
-        $productModules = [];
-        $pageNumber = !empty($response->items->pagenumber) ? $response->items->pagenumber : 0;
-        $itemsNumber = !empty($response->items->itemsnumber) ? $response->items->itemsnumber : 0;
-        $totalPages = !empty($response->items->totalpages) ? $response->items->totalpages : 0;
-        $totalItems = !empty($response->items->totalitems) ? $response->items->totalitems : 0;
-
-        if (!empty($response->items->item)) {
-            foreach ($response->items->item as $item) {
-                $productModule = ItemToProductModuleConverter::convert($item);
-                $productModule->exists = true;
-
-                $productModules[] = $productModule;
-            }
-        }
-
-        return new Page($productModules, $pageNumber, $itemsNumber, $totalPages, $totalItems);
+        return self::page($response, [ItemToProductModuleConverter::class, 'convert']);
     }
 
     /**
-     * Updates product module properties.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-module-services#update-product-module
+     * Updates a product module with the properties $productModule holds.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * product module number
-     * @param string $number
-     *
-     * non-null properties will be updated to the provided values, null properties will stay unchanged.
-     * @param ProductModule $productModule
-     *
-     * updated product module.
-     * @return ProductModule|null
+     * @param string $number number of the module to update
+     * @param ProductModule $productModule the properties to change
+     * @return ProductModule|null the updated product module
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -148,31 +88,17 @@ class ProductModuleService
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
         $response = NetLicensingService::getInstance()
-            ->post($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH . '/' . $number, $productModule->asPropertiesMap());
+            ->post($context, self::path(Constants::PRODUCT_MODULE_ENDPOINT_PATH, $number), $productModule->asPropertiesMap());
 
-        $updatedProductModule = null;
-
-        if (!empty($response->items->item[0])) {
-            $updatedProductModule = ItemToProductModuleConverter::convert($response->items->item[0]);
-            $updatedProductModule->exists = true;
-        }
-
-        return $updatedProductModule;
+        return self::first($response, [ItemToProductModuleConverter::class, 'convert']);
     }
 
     /**
-     * Deletes product module.See NetLicensingAPI for details:
-     * https://netlicensing.io/wiki/product-module-services#delete-product-module
+     * Deletes a product module.
      *
-     * determines the vendor on whose behalf the call is performed
      * @param Context $context
-     *
-     * product module number
-     * @param string $number
-     *
-     * if true, any entities that depend on the one being deleted will be deleted too
-     * @param bool $forceCascade
-     *
+     * @param string $number product module number
+     * @param bool $forceCascade also delete its license templates and the licenses made from them
      * @throws MalformedArgumentsException
      * @throws RestException
      */
@@ -180,9 +106,7 @@ class ProductModuleService
     {
         CheckUtils::paramNotEmpty($number, Constants::NUMBER);
 
-        $queryParams[Constants::CASCADE] = ((bool)$forceCascade) ? 'true' : 'false';
-
         NetLicensingService::getInstance()
-            ->delete($context, Constants::PRODUCT_MODULE_ENDPOINT_PATH . '/' . $number, $queryParams);
+            ->delete($context, self::path(Constants::PRODUCT_MODULE_ENDPOINT_PATH, $number), self::cascadeParams($forceCascade));
     }
 }

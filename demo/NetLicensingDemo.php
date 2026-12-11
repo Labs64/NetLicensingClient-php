@@ -191,6 +191,14 @@ class NetLicensingDemo
     }
 
     /**
+     * Called again after an update, which may give the product a new number.
+     */
+    private function cleanUpProductLater(string $number): void
+    {
+        $this->cleanups['product'] = fn() => ProductService::delete($this->context, $number, true);
+    }
+
+    /**
      * Deletes what is left after a failure, newest first. On a successful run nothing is left.
      */
     private function cleanUpLeftovers(): void
@@ -333,8 +341,7 @@ class NetLicensingDemo
             $product->addDiscount($discount);
 
             $this->product = ProductService::create($this->context, $product);
-            $number = $this->product->getNumber();
-            $this->cleanups["product $number"] = fn() => ProductService::delete($this->context, $number, true);
+            $this->cleanUpProductLater($this->product->getNumber());
 
             //output
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
@@ -428,6 +435,7 @@ class NetLicensingDemo
             $this->product->setLicenseeAutoCreate($this->faker->boolean(70));
 
             $this->product = ProductService::update($this->context, $number, $this->product);
+            $this->cleanUpProductLater($this->product->getNumber());
 
             //output
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
@@ -455,7 +463,7 @@ class NetLicensingDemo
             if (!$this->product) throw new Exception('Product not found');
 
             ProductService::delete($this->context, $this->product->getNumber());
-            unset($this->cleanups['product ' . $this->product->getNumber()]);
+            unset($this->cleanups['product']);
 
             //output
             $this->success('ProductService::delete');
@@ -1075,8 +1083,7 @@ class NetLicensingDemo
 
             LicenseeService::transfer($this->context, $licensee->getNumber(), $this->licensee->getNumber());
 
-            // the licenses have moved; the licensee they came from is no longer needed
-            LicenseeService::delete($this->context, $this->licensee->getNumber(), true);
+            // NetLicensing deletes the source licensee once its licenses have moved
 
             $this->licensee = $licensee;
 

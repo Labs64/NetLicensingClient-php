@@ -62,7 +62,15 @@ jobs:
 
       - name: Run tests with coverage
         if: matrix.php-version == '8.5' && matrix.dependencies == 'highest'
-        run: vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text
+        run: vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text --coverage-clover build/clover.xml
+
+      - name: Require 90% line coverage
+        if: matrix.php-version == '8.5' && matrix.dependencies == 'highest'
+        run: |
+          php -r '$m = simplexml_load_file("build/clover.xml")->project->metrics;
+          $percent = 100 * (int)$m["coveredstatements"] / (int)$m["statements"];
+          printf("Line coverage: %.2f%%\n", $percent);
+          exit($percent >= 90 ? 0 : 1);'
 
   demo:
     name: Demo against the live demo account

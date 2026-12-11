@@ -74,18 +74,25 @@ class ValidationService
     /**
      * Validates from a validation file, without a connection to NetLicensing.
      *
-     * When the context has a public key, the file's signature is checked first. Without a public key the file is
-     * not checked and can be forged: set one in production.
+     * The file's signature is checked against the public key of the context, which is required: without the check
+     * anyone could write such a file.
+     *
+     * A valid signature does not say that the file is still current or was issued for this customer: the ttl is not
+     * enforced. Compare getTtl() with the current time and validate online again after it.
      *
      * @param Context $context holds the public key; credentials are not needed
      * @param string $validationFile the XML returned by retrieveValidationFile
      * @param array $meta receives the entries of the file's infos section
      * @return ValidationResults|null result of the validation
      * @throws BadSignatureException when the signature is missing or does not match the public key
-     * @throws MalformedArgumentsException when the file is empty or not XML
+     * @throws MalformedArgumentsException when the context has no public key, or the file is empty or not XML
      */
     static public function validateOffline(Context $context, string $validationFile, array &$meta = []): ?ValidationResults
     {
+        if ($context->getPublicKey() === '') {
+            throw new MalformedArgumentsException('A public key is required for offline validation: see Context::setPublicKey');
+        }
+
         $validationDoc = self::loadValidationFile($validationFile);
 
         SignatureUtils::check($context, $validationDoc);

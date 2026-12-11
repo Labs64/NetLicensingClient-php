@@ -120,7 +120,8 @@ class LicenseeService
      * @return ValidationResults|null
      * @throws MalformedArgumentsException
      * @throws RestException
-     * @throws BadSignatureException when the context has a public key and the response signature does not match
+     * @throws BadSignatureException when the context uses API key identification and has a public key, and the
+     * signature is missing or does not match
      */
     public static function validate(Context $context, string $number, ValidationParameters $validationParameters, array &$meta = []): ?ValidationResults
     {

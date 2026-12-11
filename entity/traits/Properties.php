@@ -109,7 +109,8 @@ trait Properties
 
         foreach ($properties as $property => $value) {
             $setMethod = 'set' . ucfirst($property);
-            if (method_exists($this, $setMethod)) {
+            // A custom property may have the name of a setter that takes something else, such as setProduct(Product)
+            if (method_exists($this, $setMethod) && $this->setterAccepts($setMethod, $value)) {
                 $this->$setMethod($value);
             } else {
                 $this->setProperty($property, $value);
@@ -121,6 +122,42 @@ trait Properties
         }
 
         return $this;
+    }
+
+    /**
+     * Determine whether the setter can be called with the value as its only argument.
+     */
+    private function setterAccepts(string $method, mixed $value): bool
+    {
+        $reflection = new \ReflectionMethod($this, $method);
+
+        if ($reflection->getNumberOfParameters() < 1 || $reflection->getNumberOfRequiredParameters() > 1) {
+            return false;
+        }
+
+        $type = $reflection->getParameters()[0]->getType();
+
+        if (!$type) {
+            return true;
+        }
+
+        foreach ($type instanceof \ReflectionUnionType ? $type->getTypes() : [$type] as $named) {
+            $name = $named->getName();
+            $accepts = match ($name) {
+                'mixed' => true,
+                'null' => is_null($value),
+                'string', 'bool' => is_scalar($value),
+                'int', 'float' => is_numeric($value),
+                'array' => is_array($value),
+                default => $value instanceof $name,
+            };
+
+            if ($accepts || (is_null($value) && $named->allowsNull())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

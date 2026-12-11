@@ -16,7 +16,7 @@ ids against it, not against memory or another client.
   The curl object is a shared singleton: every request must set or remove `Authorization`, `Accept` and the timeout.
 - Signatures: NetLicensing signs only XML validation responses, and only for an API key with a `privateKey`.
   `ValidationService::validate` checks them when the context has a public key and uses API key identification;
-  `validateOffline` checks whenever a public key is set. A change that widens or narrows this scope is a security
+  `validateOffline` always checks and refuses a context without a public key. A change that widens or narrows this scope is a security
   decision.
 - `SignatureUtils` accepts only RSA signature methods (an HMAC keyed with the public key would otherwise verify on
   xmlseclibs < 5) and only a reference to the whole document (`URI=""`). It widens xmlseclibs 5's SHA-2 default

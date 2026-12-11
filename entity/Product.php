@@ -107,7 +107,7 @@ class Product extends BaseEntity
         return $this->productDiscounts;
     }
 
-    public function setProductDiscounts($productDiscounts = []): Product
+    public function setProductDiscounts(array $productDiscounts = []): Product
     {
         $discounts = [];
 

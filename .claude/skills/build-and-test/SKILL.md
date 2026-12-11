@@ -18,7 +18,7 @@ Run from the repository root, as CI does (`.github/workflows/netlicensing-php-ci
     composer update --prefer-dist
     vendor/bin/phpunit
     vendor/bin/phpunit --filter ValidationTest
-    vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text      # needs pcov or xdebug
+    vendor/bin/phpunit --coverage-text --only-summary-for-coverage-text      # needs pcov or xdebug; CI requires 90% lines
     composer update --prefer-lowest && vendor/bin/phpunit                    # oldest allowed dependencies
 
 - There is no composer.lock (a library); every install resolves the newest dependencies the PHP version allows:

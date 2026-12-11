@@ -15,7 +15,9 @@ use ErrorException;
 class NetLicensingCurl extends Curl
 {
     /**
-     * Build Post Data
+     * Encodes form parameters; array values are sent as repeated keys (key=1&key=2).
+     *
+     * The parent class is not used for arrays: it uploads the file named by any value that starts with "@".
      *
      * @access public
      * @param  $data
@@ -25,17 +27,21 @@ class NetLicensingCurl extends Curl
      */
     public function buildPostData($data)
     {
-        $query = parent::buildPostData($data);
+        if (!is_array($data)) {
+            return parent::buildPostData($data);
+        }
+
+        $pairs = [];
 
         foreach ($data as $key => $value) {
-            if (is_array($value)) {
-                // send array values as repeated keys (key=1&key=2) instead of key[0]=1&key[1]=2
-                $encodedKey = urlencode($key);
-                $query = preg_replace('/(^|&)' . preg_quote($encodedKey, '/') . '%5B\\d*%5D=/i', '${1}' . $encodedKey . '=', $query);
+            // an empty list is sent as an empty value, which clears the property
+            foreach (is_array($value) ? ($value ?: ['']) : [$value] as $element) {
+                $element = is_bool($element) ? (int)$element : $element;
+                $pairs[] = urlencode((string)$key) . '=' . urlencode((string)$element);
             }
         }
 
-        return $query;
+        return implode('&', $pairs);
     }
 
 

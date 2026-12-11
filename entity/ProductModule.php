@@ -29,7 +29,7 @@ namespace NetLicensing;
  * configured for the product module and how licenses for this product module are processed during validation.
  * @property string $licensingModel
  *
- * Maximum checkout validity (days). Mandatory for 'Floating' licensing model.
+ * Maximum time a session stays checked out, in seconds. Mandatory for 'Floating' licensing model.
  * @property integer $maxCheckoutValidity
  *
  * Remaining time volume for yellow level. Mandatory for 'Rental' licensing model.

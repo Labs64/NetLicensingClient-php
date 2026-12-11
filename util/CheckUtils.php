@@ -44,7 +44,8 @@ class CheckUtils
      */
     public static function paramNotEmpty($parameter, $parameterName)
     {
-        if (empty($parameter)) {
+        // not empty(): "0" is a valid entity number
+        if ($parameter === null || $parameter === '' || $parameter === false || $parameter === []) {
             throw new MalformedArgumentsException(sprintf("Parameter '%s' cannot be null or empty string", $parameterName));
         }
     }

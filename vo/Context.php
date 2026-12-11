@@ -36,6 +36,12 @@ use BadMethodCallException;
  * @property string $vendorNumber
  * External number of the vendor.
  *
+ * @property string $publicKey
+ * PEM public key that validation signatures are checked against; same as setPublicKey().
+ *
+ * @property int $timeout
+ * Request timeout in seconds; same as setTimeout().
+ *
  * @method string getBaseUrl($default = null)
  * @method string getUsername($default = null)
  * @method string getPassword($default = null)
@@ -114,6 +120,9 @@ class Context
     {
         if (!$key) return $default;
 
+        if ($key === 'publicKey') return $this->publicKey !== '' ? $this->publicKey : $default;
+        if ($key === 'timeout') return $this->timeout;
+
         return $this->values[$key] ?? $default;
     }
 
@@ -136,6 +145,10 @@ class Context
      */
     public function setValue(string $key, mixed $value): Context
     {
+        // publicKey and timeout have their own fields: every way of setting them must reach those
+        if ($key === 'publicKey') return $this->setPublicKey((string)$value);
+        if ($key === 'timeout') return $this->setTimeout((int)$value);
+
         $this->values[$key] = $value;
         return $this;
     }
@@ -148,7 +161,11 @@ class Context
      */
     public function setValues(array $values): Context
     {
-        $this->values = $values;
+        $this->values = [];
+
+        foreach ($values as $key => $value) {
+            $this->setValue((string)$key, $value);
+        }
 
         return $this;
     }
@@ -233,6 +250,9 @@ class Context
      */
     public function __unset(string $key): void
     {
+        if ($key === 'publicKey') $this->publicKey = '';
+        if ($key === 'timeout') $this->timeout = self::DEFAULT_TIMEOUT;
+
         unset($this->values[$key]);
     }
 

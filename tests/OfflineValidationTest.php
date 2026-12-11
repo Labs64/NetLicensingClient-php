@@ -98,15 +98,10 @@ class OfflineValidationTest extends TestCase
             . '<property name="productModuleNumber">M1</property><property name="valid">&x;</property>'
             . '</item></items></netlicensing>';
 
-        $result = ValidationService::validateOffline($this->context(null), $xxe);
+        // the parser is tested directly: validateOffline accepts only signed files
+        $load = new ReflectionMethod(ValidationService::class, 'loadValidationFile');
+        $document = $load->invoke(null, $xxe);
 
-        $this->assertSame('', $result->getProductModuleValidation('M1')['valid']);
-    }
-
-    public function testWithoutPublicKeySignatureIsNotChecked()
-    {
-        $result = ValidationService::validateOffline($this->context(null), $this->validationFile());
-
-        $this->assertSame('true', $result->getProductModuleValidation('Msb-DEMO')['valid']);
+        $this->assertSame('', $document->getElementsByTagName('property')->item(1)->textContent);
     }
 }

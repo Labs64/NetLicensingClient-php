@@ -8,6 +8,7 @@
  */
 
 use cli\Table;
+use NetLicensing\BadSignatureException;
 use NetLicensing\Bundle;
 use NetLicensing\BundleService;
 use NetLicensing\Constants;
@@ -61,6 +62,15 @@ class NetLicensingDemo
 
     protected array $statuses = [];
 
+    /**
+     * How to delete what the run created and has not deleted yet, oldest first.
+     *
+     * @var array<string, Closure>
+     */
+    private array $cleanups = [];
+
+    private bool $failed = false;
+
     public static function run(): NetLicensingDemo
     {
         return new NetLicensingDemo();
@@ -73,6 +83,25 @@ class NetLicensingDemo
 
         $this->setUpContext();
 
+        try {
+            $this->runSteps();
+        } catch (Throwable $exception) {
+            $this->failed = true;
+            err('The demo failed: ' . $exception->getMessage());
+        } finally {
+            $this->cleanUpLeftovers();
+        }
+
+        line('---------------------------- Statuses ----------------------------');
+        $this->statuses();
+
+        if ($this->failed) {
+            exit(1);
+        }
+    }
+
+    private function runSteps(): void
+    {
         //UtilityService
         line('---------------------------- UtilityService ----------------------------');
         $this->listLicenseTypes();
@@ -119,6 +148,7 @@ class NetLicensingDemo
         line('---------------------------- VALIDATE ----------------------------');
         $this->validate();
         $this->validateDryRun();
+        $this->validateSignedAndOffline();
 
         //LicenseeService
         line('---------------------------- TRANSFER ----------------------------');
@@ -158,10 +188,32 @@ class NetLicensingDemo
         $this->deleteLicenseTemplate();
         $this->deleteProductModule();
         $this->deleteProduct();
+    }
 
-        //Cleanup
-        line('---------------------------- Statuses ----------------------------');
-        $this->statuses();
+    /**
+     * Called again after an update, which may give the product a new number.
+     */
+    private function cleanUpProductLater(string $number): void
+    {
+        $this->cleanups['product'] = fn() => ProductService::delete($this->context, $number, true);
+    }
+
+    /**
+     * Deletes what is left after a failure, newest first. On a successful run nothing is left.
+     */
+    private function cleanUpLeftovers(): void
+    {
+        foreach (array_reverse($this->cleanups, true) as $what => $delete) {
+            try {
+                $delete();
+                line('Cleaned up ' . $what);
+            } catch (Throwable $exception) {
+                $this->failed = true;
+                err('Could not delete ' . $what . ': ' . $exception->getMessage());
+            }
+        }
+
+        $this->cleanups = [];
     }
 
     /**
@@ -289,6 +341,7 @@ class NetLicensingDemo
             $product->addDiscount($discount);
 
             $this->product = ProductService::create($this->context, $product);
+            $this->cleanUpProductLater($this->product->getNumber());
 
             //output
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
@@ -382,6 +435,7 @@ class NetLicensingDemo
             $this->product->setLicenseeAutoCreate($this->faker->boolean(70));
 
             $this->product = ProductService::update($this->context, $number, $this->product);
+            $this->cleanUpProductLater($this->product->getNumber());
 
             //output
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
@@ -409,6 +463,7 @@ class NetLicensingDemo
             if (!$this->product) throw new Exception('Product not found');
 
             ProductService::delete($this->context, $this->product->getNumber());
+            unset($this->cleanups['product']);
 
             //output
             $this->success('ProductService::delete');
@@ -870,6 +925,60 @@ class NetLicensingDemo
         }
     }
 
+    public function validateSignedAndOffline()
+    {
+        try {
+            // A key pair for this run. A real application creates it once, keeps the private key secret and
+            // ships only the public key.
+            $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+            openssl_pkey_export($key, $privateKey);
+            $publicKey = openssl_pkey_get_details($key)['key'];
+
+            $token = (new Token())
+                ->setTokenType(Constants::TOKEN_TYPE_APIKEY)
+                ->setPrivateKey($privateKey);
+            $apiKey = TokenService::create($this->context, $token)->getNumber();
+            // the number of an API key is the key itself: do not print it
+            $this->cleanups['the API key'] = fn() => TokenService::delete($this->context, $apiKey);
+
+            $signed = (new Context())
+                ->setBaseUrl(self::BASE_URL)
+                ->setSecurityMode(Constants::APIKEY_IDENTIFICATION)
+                ->setApiKey($apiKey)
+                ->setPublicKey($publicKey);
+            $parameters = (new ValidationParameters())->setProductNumber($this->product->getNumber());
+            $module = $this->productModule->getNumber();
+            $licensee = $this->licensee->getNumber();
+
+            ValidationService::validate($signed, $licensee, $parameters);
+            $this->success('ValidationService::validate (signed)');
+
+            $file = ValidationService::retrieveValidationFile($signed, $licensee, $parameters);
+            $this->success('ValidationService::retrieveValidationFile');
+
+            $offline = (new Context())->setPublicKey($publicKey);
+            if (!ValidationService::validateOffline($offline, $file)->getProductModuleValidation($module)) {
+                throw new Exception('The offline result has no validation of ' . $module);
+            }
+            $this->success('ValidationService::validateOffline');
+
+            $otherKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+            try {
+                ValidationService::validateOffline(
+                    (new Context())->setPublicKey(openssl_pkey_get_details($otherKey)['key']), $file);
+                throw new Exception('A file checked with the wrong public key was accepted');
+            } catch (BadSignatureException) {
+                $this->success('ValidationService::validateOffline refuses another key');
+            }
+
+            $this->cleanups['the API key']();
+            unset($this->cleanups['the API key']);
+
+        } catch (Exception $exception) {
+            $this->error('Signed and offline validation', $exception);
+        }
+    }
+
     public function bundle()
     {
         try {
@@ -881,6 +990,8 @@ class NetLicensingDemo
                 ->setLicenseTemplateNumbers([$this->licenseeTemplate->getNumber()]);
 
             $bundle = BundleService::create($this->context, $bundle);
+            $number = $bundle->getNumber();
+            $this->cleanups["bundle $number"] = fn() => BundleService::delete($this->context, $number);
             $this->success('BundleService::create');
 
             $bundle = BundleService::get($this->context, $bundle->getNumber());
@@ -906,6 +1017,7 @@ class NetLicensingDemo
             }
 
             BundleService::delete($this->context, $bundle->getNumber());
+            unset($this->cleanups['bundle ' . $bundle->getNumber()]);
             $this->success('BundleService::delete');
 
         } catch (Exception $exception) {
@@ -925,6 +1037,8 @@ class NetLicensingDemo
                 ->setEvents([Constants::NOTIFICATION_EVENT_LICENSE_CREATED]);
 
             $notification = NotificationService::create($this->context, $notification);
+            $number = $notification->getNumber();
+            $this->cleanups["notification $number"] = fn() => NotificationService::delete($this->context, $number);
             $this->success('NotificationService::create');
 
             $notification = NotificationService::update($this->context, $notification->getNumber(),
@@ -944,6 +1058,7 @@ class NetLicensingDemo
             ]]);
 
             NotificationService::delete($this->context, $notification->getNumber());
+            unset($this->cleanups['notification ' . $notification->getNumber()]);
             $this->success('NotificationService::delete');
 
         } catch (Exception $exception) {
@@ -967,6 +1082,8 @@ class NetLicensingDemo
             $this->licensee = LicenseeService::update($this->context, $this->licensee->getNumber(), $this->licensee);
 
             LicenseeService::transfer($this->context, $licensee->getNumber(), $this->licensee->getNumber());
+
+            // NetLicensing deletes the source licensee once its licenses have moved
 
             $this->licensee = $licensee;
 
@@ -1224,6 +1341,8 @@ class NetLicensingDemo
             $token->setLicenseeNumber($this->licensee->getNumber());
 
             $this->token = TokenService::create($this->context, $token);
+            $number = $this->token->getNumber();
+            $this->cleanups["token $number"] = fn() => TokenService::delete($this->context, $number);
 
             //output
             $headers = ['Number', 'Type', 'Expiration Time'];
@@ -1303,6 +1422,7 @@ class NetLicensingDemo
             if (!$this->token) throw new Exception('Token not found');
 
             TokenService::delete($this->context, $this->token->getNumber());
+            unset($this->cleanups['token ' . $this->token->getNumber()]);
 
             //output
             $this->success('TokenService::delete');
@@ -1393,7 +1513,8 @@ class NetLicensingDemo
 
         $this->statuses[$apiMethod] = [$apiMethod, 'ERROR', $exception->getMessage()];
 
-        exit(1);
+        // ends the run; what was created is still deleted
+        throw new RuntimeException($apiMethod . ' failed', 0, $exception);
     }
 
     private function table(array $headers, ?array $rows = null)

@@ -101,6 +101,24 @@ class ModelTest extends TestCase
         $this->assertSame(['number' => 'LC1', 'name' => 'License'], $license->asPropertiesMap());
     }
 
+    public function testTransactionDoesNotSendReadOnlyProperties()
+    {
+        $transaction = new Transaction([
+            'active' => true,
+            'number' => 'TR1',
+            'status' => 'PENDING',
+            'grandTotal' => '10.00',
+            'datecreated' => '2026-01-01T00:00:00Z',
+            'dateclosed' => '2026-01-02T00:00:00Z',
+            'paymentMethod' => 'PAYPAL',
+        ]);
+
+        $this->assertSame(
+            ['active' => 'true', 'number' => 'TR1', 'status' => 'PENDING', 'grandTotal' => 10.0],
+            $transaction->asPropertiesMap()
+        );
+    }
+
     public function testUndefinedEntityMethodThrows()
     {
         $this->expectException(BadMethodCallException::class);

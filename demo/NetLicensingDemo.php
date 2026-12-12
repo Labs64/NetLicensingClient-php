@@ -8,6 +8,7 @@
  */
 
 use cli\Table;
+use NetLicensing\RestException;
 use NetLicensing\BadSignatureException;
 use NetLicensing\Bundle;
 use NetLicensing\BundleService;
@@ -195,7 +196,7 @@ class NetLicensingDemo
      */
     private function cleanUpProductLater(string $number): void
     {
-        $this->cleanups['product'] = fn() => ProductService::delete($this->context, $number, true);
+        $this->cleanups['product'] = fn() => $this->retryThrottled(fn() => ProductService::delete($this->context, $number, true));
     }
 
     /**
@@ -217,6 +218,36 @@ class NetLicensingDemo
     }
 
     /**
+     * A 403 without a NetLicensing message is taken to come from the gateway in front of NetLicensing, which
+     * throttles frequent writes to the shared demo account. The assumption, not verified, is that the gateway
+     * rejects such a request before NetLicensing handles it, so that repeating it duplicates nothing.
+     * A permission error carries a message and is not retried. The waits add up to eleven and a half minutes.
+     */
+    private function retryThrottled(callable $call): mixed
+    {
+        $waits = [30, 60, 120, 240, 240];
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                return $call();
+            } catch (RestException $exception) {
+                if ($exception->getCode() !== 403 || $exception->getErrorId() !== null || $attempt >= count($waits)) {
+                    throw $exception;
+                }
+                line(sprintf('Throttled by the gateway, retrying in %d s', $waits[$attempt]));
+                sleep($waits[$attempt]);
+            }
+        }
+    }
+
+    /**
+     * Your own vendor account from the environment, or the public demo account
+     */
+    private function setting(string $name, string $fallback): string
+    {
+        return getenv($name) ?: $fallback;
+    }
+
+    /**
      * Determines the vendor on whose behalf the call is performed
      *
      * @return Context
@@ -224,16 +255,16 @@ class NetLicensingDemo
     public function setUpContext(): Context
     {
         return $this->context = (new Context())
-            ->setBaseUrl(self::BASE_URL)
+            ->setBaseUrl($this->setting('NETLICENSING_BASE_URL', self::BASE_URL))
             ->setSecurityMode(self::SECURITY_MODE)
-            ->setUsername(self::USERNAME)
-            ->setPassword(self::PASSWORD);
+            ->setUsername($this->setting('NETLICENSING_USERNAME', self::USERNAME))
+            ->setPassword($this->setting('NETLICENSING_PASSWORD', self::PASSWORD));
     }
 
     public function listLicenseTypes()
     {
         try {
-            $licenseTypes = UtilityService::listLicenseTypes($this->context);
+            $licenseTypes = $this->retryThrottled(fn() => UtilityService::listLicenseTypes($this->context));
 
             $headers = ['License Types'];
 
@@ -256,7 +287,7 @@ class NetLicensingDemo
     {
         try {
 
-            $licensingModels = UtilityService::listLicensingModels($this->context);
+            $licensingModels = $this->retryThrottled(fn() => UtilityService::listLicensingModels($this->context));
 
             $headers = ['Licensing Models'];
 
@@ -279,7 +310,7 @@ class NetLicensingDemo
     {
         try {
 
-            $countries = UtilityService::listCountries($this->context);
+            $countries = $this->retryThrottled(fn() => UtilityService::listCountries($this->context));
 
             $headers = ['Code', 'Name', 'Vat Percent', 'Is Eu'];
 
@@ -307,7 +338,7 @@ class NetLicensingDemo
     public function listCurrencies()
     {
         try {
-            $currencies = UtilityService::listCurrencies($this->context);
+            $currencies = $this->retryThrottled(fn() => UtilityService::listCurrencies($this->context));
 
             $rows = [];
             foreach ($currencies as $currency) {
@@ -340,7 +371,7 @@ class NetLicensingDemo
 
             $product->addDiscount($discount);
 
-            $this->product = ProductService::create($this->context, $product);
+            $this->product = $this->retryThrottled(fn() => ProductService::create($this->context, $product));
             $this->cleanUpProductLater($this->product->getNumber());
 
             //output
@@ -368,7 +399,7 @@ class NetLicensingDemo
 
             if (!$this->product) throw new Exception('Product not found');
 
-            $this->product = ProductService::get($this->context, $this->product->getNumber());
+            $this->product = $this->retryThrottled(fn() => ProductService::get($this->context, $this->product->getNumber()));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
@@ -394,7 +425,7 @@ class NetLicensingDemo
     {
         try {
 
-            $products = ProductService::getList($this->context);
+            $products = $this->retryThrottled(fn() => ProductService::getList($this->context));
 
             $headers = ['Number', 'Name', 'Active', 'Licensee Auto Create', 'Discounts'];
 
@@ -434,7 +465,7 @@ class NetLicensingDemo
             $this->product->setVersion($this->faker->randomFloat(2));
             $this->product->setLicenseeAutoCreate($this->faker->boolean(70));
 
-            $this->product = ProductService::update($this->context, $number, $this->product);
+            $this->product = $this->retryThrottled(fn() => ProductService::update($this->context, $number, $this->product));
             $this->cleanUpProductLater($this->product->getNumber());
 
             //output
@@ -462,7 +493,7 @@ class NetLicensingDemo
 
             if (!$this->product) throw new Exception('Product not found');
 
-            ProductService::delete($this->context, $this->product->getNumber());
+            $this->retryThrottled(fn() => ProductService::delete($this->context, $this->product->getNumber()));
             unset($this->cleanups['product']);
 
             //output
@@ -486,7 +517,7 @@ class NetLicensingDemo
             $productModule->setActive(true);
             $productModule->setLicensingModel('Subscription');
 
-            $this->productModule = ProductModuleService::create($this->context, $this->product->getNumber(), $productModule);
+            $this->productModule = $this->retryThrottled(fn() => ProductModuleService::create($this->context, $this->product->getNumber(), $productModule));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicensingModel'];
@@ -512,7 +543,7 @@ class NetLicensingDemo
 
             if (!$this->productModule) throw new Exception('ProductModule not found');
 
-            $this->productModule = ProductModuleService::get($this->context, $this->productModule->getNumber());
+            $this->productModule = $this->retryThrottled(fn() => ProductModuleService::get($this->context, $this->productModule->getNumber()));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicensingModel'];
@@ -537,7 +568,7 @@ class NetLicensingDemo
     {
         try {
 
-            $productModules = ProductModuleService::getList($this->context);
+            $productModules = $this->retryThrottled(fn() => ProductModuleService::getList($this->context));
 
             $headers = ['Number', 'Name', 'Active', 'LicensingModel'];
 
@@ -572,7 +603,7 @@ class NetLicensingDemo
 
             $this->productModule->setName($this->faker->sentence(6, true));
 
-            $this->productModule = ProductModuleService::update($this->context, $number, $this->productModule);
+            $this->productModule = $this->retryThrottled(fn() => ProductModuleService::update($this->context, $number, $this->productModule));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicensingModel'];
@@ -598,7 +629,7 @@ class NetLicensingDemo
 
             if (!$this->productModule) throw new Exception('ProductModule not found');
 
-            ProductModuleService::delete($this->context, $this->productModule->getNumber());
+            $this->retryThrottled(fn() => ProductModuleService::delete($this->context, $this->productModule->getNumber()));
 
             //output
             $this->success('ProductModuleService::delete');
@@ -622,7 +653,7 @@ class NetLicensingDemo
             $licenseTemplate->setPrice($this->faker->randomFloat(2, 0, 100));
             $licenseTemplate->setCurrency('EUR');
 
-            $this->licenseeTemplate = LicenseTemplateService::create($this->context, $this->productModule->getNumber(), $licenseTemplate);
+            $this->licenseeTemplate = $this->retryThrottled(fn() => LicenseTemplateService::create($this->context, $this->productModule->getNumber(), $licenseTemplate));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicenseType', 'Price', 'Currency'];
@@ -650,7 +681,7 @@ class NetLicensingDemo
 
             if (!$this->licenseeTemplate) throw new Exception('LicenseeTemplate not found');
 
-            $this->licenseeTemplate = LicenseTemplateService::get($this->context, $this->licenseeTemplate->getNumber());
+            $this->licenseeTemplate = $this->retryThrottled(fn() => LicenseTemplateService::get($this->context, $this->licenseeTemplate->getNumber()));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicenseType', 'Price', 'Currency'];
@@ -676,7 +707,7 @@ class NetLicensingDemo
     {
         try {
 
-            $licenseTemplates = LicenseTemplateService::getList($this->context);
+            $licenseTemplates = $this->retryThrottled(fn() => LicenseTemplateService::getList($this->context));
 
             $headers = ['Number', 'Name', 'Active', 'LicenseType', 'Price', 'Currency'];
 
@@ -713,7 +744,7 @@ class NetLicensingDemo
             $this->licenseeTemplate->setName($this->faker->sentence(6, true));
             $this->licenseeTemplate->setPrice($this->faker->randomFloat(2, 0, 100));
 
-            $this->licenseeTemplate = LicenseTemplateService::update($this->context, $this->licenseeTemplate->getNumber(), $this->licenseeTemplate);
+            $this->licenseeTemplate = $this->retryThrottled(fn() => LicenseTemplateService::update($this->context, $this->licenseeTemplate->getNumber(), $this->licenseeTemplate));
 
             //output
             $headers = ['Number', 'Name', 'Active', 'LicenseType', 'Price', 'Currency'];
@@ -741,7 +772,7 @@ class NetLicensingDemo
 
             if (!$this->licenseeTemplate) throw new Exception('LicenseeTemplate not found');
 
-            LicenseTemplateService::delete($this->context, $this->licenseeTemplate->getNumber());
+            $this->retryThrottled(fn() => LicenseTemplateService::delete($this->context, $this->licenseeTemplate->getNumber()));
 
             //output
             $this->success('LicenseTemplateService::delete');
@@ -760,7 +791,7 @@ class NetLicensingDemo
             $licensee->setName($this->faker->sentence(6, true));
             $licensee->setActive(true);
 
-            $this->licensee = LicenseeService::create($this->context, $this->product->getNumber(), $licensee);
+            $this->licensee = $this->retryThrottled(fn() => LicenseeService::create($this->context, $this->product->getNumber(), $licensee));
 
             //output
             $headers = ['Number', 'Name', 'Active'];
@@ -785,7 +816,7 @@ class NetLicensingDemo
 
             if (!$this->licensee) throw new Exception('Licensee not found');
 
-            $this->licensee = LicenseeService::get($this->context, $this->licensee->getNumber());
+            $this->licensee = $this->retryThrottled(fn() => LicenseeService::get($this->context, $this->licensee->getNumber()));
 
             //output
             $headers = ['Number', 'Name', 'Active'];
@@ -808,7 +839,7 @@ class NetLicensingDemo
     {
         try {
 
-            $licensees = LicenseeService::getList($this->context);
+            $licensees = $this->retryThrottled(fn() => LicenseeService::getList($this->context));
 
             $headers = ['Number', 'Name', 'Active'];
 
@@ -841,7 +872,7 @@ class NetLicensingDemo
 
             $this->licensee->setName($this->faker->sentence(6, true));
 
-            $this->licensee = LicenseeService::update($this->context, $this->licensee->getNumber(), $this->licensee);
+            $this->licensee = $this->retryThrottled(fn() => LicenseeService::update($this->context, $this->licensee->getNumber(), $this->licensee));
 
             //output
             $headers = ['Number', 'Name', 'Active'];
@@ -866,7 +897,7 @@ class NetLicensingDemo
 
             if (!$this->licensee) throw new Exception('Licensee not found');
 
-            LicenseeService::delete($this->context, $this->licensee->getNumber());
+            $this->retryThrottled(fn() => LicenseeService::delete($this->context, $this->licensee->getNumber()));
 
             //output
             $this->success('LicenseeService::delete');
@@ -885,7 +916,7 @@ class NetLicensingDemo
             $validationParameters->setProductNumber($this->product->getNumber());
             $validationParameters->setLicenseeName($this->licensee->getName());
 
-            $validationResult = LicenseeService::validate($this->context, $this->licensee->getNumber(), $validationParameters);
+            $validationResult = $this->retryThrottled(fn() => LicenseeService::validate($this->context, $this->licensee->getNumber(), $validationParameters));
 
             $validation = $validationResult->getProductModuleValidation($this->productModule->getNumber());
 
@@ -914,7 +945,7 @@ class NetLicensingDemo
                 ->setProductNumber($this->product->getNumber())
                 ->setDryRun(true);
 
-            $validationResult = ValidationService::validate($this->context, $this->licensee->getNumber(), $validationParameters);
+            $validationResult = $this->retryThrottled(fn() => ValidationService::validate($this->context, $this->licensee->getNumber(), $validationParameters));
             $validation = $validationResult->getProductModuleValidation($this->productModule->getNumber());
 
             $this->success('ValidationService::validate (dry run)');
@@ -937,12 +968,12 @@ class NetLicensingDemo
             $token = (new Token())
                 ->setTokenType(Constants::TOKEN_TYPE_APIKEY)
                 ->setPrivateKey($privateKey);
-            $apiKey = TokenService::create($this->context, $token)->getNumber();
+            $apiKey = $this->retryThrottled(fn() => TokenService::create($this->context, $token))->getNumber();
             // the number of an API key is the key itself: do not print it
-            $this->cleanups['the API key'] = fn() => TokenService::delete($this->context, $apiKey);
+            $this->cleanups['the API key'] = fn() => $this->retryThrottled(fn() => TokenService::delete($this->context, $apiKey));
 
             $signed = (new Context())
-                ->setBaseUrl(self::BASE_URL)
+                ->setBaseUrl($this->setting('NETLICENSING_BASE_URL', self::BASE_URL))
                 ->setSecurityMode(Constants::APIKEY_IDENTIFICATION)
                 ->setApiKey($apiKey)
                 ->setPublicKey($publicKey);
@@ -950,22 +981,22 @@ class NetLicensingDemo
             $module = $this->productModule->getNumber();
             $licensee = $this->licensee->getNumber();
 
-            ValidationService::validate($signed, $licensee, $parameters);
+            $this->retryThrottled(fn() => ValidationService::validate($signed, $licensee, $parameters));
             $this->success('ValidationService::validate (signed)');
 
-            $file = ValidationService::retrieveValidationFile($signed, $licensee, $parameters);
+            $file = $this->retryThrottled(fn() => ValidationService::retrieveValidationFile($signed, $licensee, $parameters));
             $this->success('ValidationService::retrieveValidationFile');
 
             $offline = (new Context())->setPublicKey($publicKey);
-            if (!ValidationService::validateOffline($offline, $file)->getProductModuleValidation($module)) {
+            if (!$this->retryThrottled(fn() => ValidationService::validateOffline($offline, $file))->getProductModuleValidation($module)) {
                 throw new Exception('The offline result has no validation of ' . $module);
             }
             $this->success('ValidationService::validateOffline');
 
             $otherKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
             try {
-                ValidationService::validateOffline(
-                    (new Context())->setPublicKey(openssl_pkey_get_details($otherKey)['key']), $file);
+                $this->retryThrottled(fn() => ValidationService::validateOffline(
+                    (new Context())->setPublicKey(openssl_pkey_get_details($otherKey)['key']), $file));
                 throw new Exception('A file checked with the wrong public key was accepted');
             } catch (BadSignatureException) {
                 $this->success('ValidationService::validateOffline refuses another key');
@@ -989,21 +1020,21 @@ class NetLicensingDemo
                 ->setCurrency('EUR')
                 ->setLicenseTemplateNumbers([$this->licenseeTemplate->getNumber()]);
 
-            $bundle = BundleService::create($this->context, $bundle);
+            $bundle = $this->retryThrottled(fn() => BundleService::create($this->context, $bundle));
             $number = $bundle->getNumber();
-            $this->cleanups["bundle $number"] = fn() => BundleService::delete($this->context, $number);
+            $this->cleanups["bundle $number"] = fn() => $this->retryThrottled(fn() => BundleService::delete($this->context, $number));
             $this->success('BundleService::create');
 
-            $bundle = BundleService::get($this->context, $bundle->getNumber());
+            $bundle = $this->retryThrottled(fn() => BundleService::get($this->context, $bundle->getNumber()));
             $this->success('BundleService::get');
 
-            $bundle = BundleService::update($this->context, $bundle->getNumber(), (new Bundle())->setDescription('Updated'));
+            $bundle = $this->retryThrottled(fn() => BundleService::update($this->context, $bundle->getNumber(), (new Bundle())->setDescription('Updated')));
             $this->success('BundleService::update');
 
-            BundleService::getList($this->context);
+            $this->retryThrottled(fn() => BundleService::getList($this->context));
             $this->success('BundleService::getList');
 
-            $licenses = BundleService::obtain($this->context, $bundle->getNumber(), $this->licensee->getNumber());
+            $licenses = $this->retryThrottled(fn() => BundleService::obtain($this->context, $bundle->getNumber(), $this->licensee->getNumber()));
             $this->success('BundleService::obtain');
 
             $this->table(['Bundle', 'License Templates', 'Licenses Obtained'], [[
@@ -1013,10 +1044,10 @@ class NetLicensingDemo
             ]]);
 
             foreach ($licenses as $license) {
-                LicenseService::delete($this->context, $license->getNumber());
+                $this->retryThrottled(fn() => LicenseService::delete($this->context, $license->getNumber()));
             }
 
-            BundleService::delete($this->context, $bundle->getNumber());
+            $this->retryThrottled(fn() => BundleService::delete($this->context, $bundle->getNumber()));
             unset($this->cleanups['bundle ' . $bundle->getNumber()]);
             $this->success('BundleService::delete');
 
@@ -1036,19 +1067,19 @@ class NetLicensingDemo
                 ->setEndpoint('https://example.com/netlicensing-webhook')
                 ->setEvents([Constants::NOTIFICATION_EVENT_LICENSE_CREATED]);
 
-            $notification = NotificationService::create($this->context, $notification);
+            $notification = $this->retryThrottled(fn() => NotificationService::create($this->context, $notification));
             $number = $notification->getNumber();
-            $this->cleanups["notification $number"] = fn() => NotificationService::delete($this->context, $number);
+            $this->cleanups["notification $number"] = fn() => $this->retryThrottled(fn() => NotificationService::delete($this->context, $number));
             $this->success('NotificationService::create');
 
-            $notification = NotificationService::update($this->context, $notification->getNumber(),
-                (new Notification())->setEvents([Constants::NOTIFICATION_EVENT_LICENSEE_CREATED, Constants::NOTIFICATION_EVENT_LICENSE_CREATED]));
+            $notification = $this->retryThrottled(fn() => NotificationService::update($this->context, $notification->getNumber(),
+                (new Notification())->setEvents([Constants::NOTIFICATION_EVENT_LICENSEE_CREATED, Constants::NOTIFICATION_EVENT_LICENSE_CREATED])));
             $this->success('NotificationService::update');
 
-            NotificationService::get($this->context, $notification->getNumber());
+            $this->retryThrottled(fn() => NotificationService::get($this->context, $notification->getNumber()));
             $this->success('NotificationService::get');
 
-            NotificationService::getList($this->context);
+            $this->retryThrottled(fn() => NotificationService::getList($this->context));
             $this->success('NotificationService::getList');
 
             $this->table(['Notification', 'Events', 'Endpoint'], [[
@@ -1057,7 +1088,7 @@ class NetLicensingDemo
                 $notification->getEndpoint(),
             ]]);
 
-            NotificationService::delete($this->context, $notification->getNumber());
+            $this->retryThrottled(fn() => NotificationService::delete($this->context, $notification->getNumber()));
             unset($this->cleanups['notification ' . $notification->getNumber()]);
             $this->success('NotificationService::delete');
 
@@ -1075,13 +1106,13 @@ class NetLicensingDemo
             $licensee->setName($this->faker->sentence(6, true));
             $licensee->setActive(true);
 
-            $licensee = LicenseeService::create($this->context, $this->product->getNumber(), $licensee);
+            $licensee = $this->retryThrottled(fn() => LicenseeService::create($this->context, $this->product->getNumber(), $licensee));
 
             $this->licensee->setMarkedForTransfer(true);
 
-            $this->licensee = LicenseeService::update($this->context, $this->licensee->getNumber(), $this->licensee);
+            $this->licensee = $this->retryThrottled(fn() => LicenseeService::update($this->context, $this->licensee->getNumber(), $this->licensee));
 
-            LicenseeService::transfer($this->context, $licensee->getNumber(), $this->licensee->getNumber());
+            $this->retryThrottled(fn() => LicenseeService::transfer($this->context, $licensee->getNumber(), $this->licensee->getNumber()));
 
             // NetLicensing deletes the source licensee once its licenses have moved
 
@@ -1113,7 +1144,7 @@ class NetLicensingDemo
             $license->setStartDate('now');
             $license->setActive(true);
 
-            $this->license = LicenseService::create($this->context, $this->licensee->getNumber(), $this->licenseeTemplate->getNumber(), $license);
+            $this->license = $this->retryThrottled(fn() => LicenseService::create($this->context, $this->licensee->getNumber(), $this->licenseeTemplate->getNumber(), $license));
 
             //output
             $headers = ['Number', 'Name'];
@@ -1137,7 +1168,7 @@ class NetLicensingDemo
 
             if (!$this->license) throw new Exception('License not found');
 
-            $this->license = LicenseService::get($this->context, $this->license->getNumber());
+            $this->license = $this->retryThrottled(fn() => LicenseService::get($this->context, $this->license->getNumber()));
 
             //output
             $headers = ['Number', 'Name'];
@@ -1159,7 +1190,7 @@ class NetLicensingDemo
     {
         try {
 
-            $licenses = LicenseService::getList($this->context);
+            $licenses = $this->retryThrottled(fn() => LicenseService::getList($this->context));
 
             $headers = ['Number', 'Name'];
 
@@ -1191,7 +1222,7 @@ class NetLicensingDemo
 
             $this->license->setName($this->faker->sentence(6, true));
 
-            $this->license = LicenseService::update($this->context, $this->license->getNumber(), $this->license);
+            $this->license = $this->retryThrottled(fn() => LicenseService::update($this->context, $this->license->getNumber(), $this->license));
 
             //output
             $headers = ['Number', 'Name'];
@@ -1215,7 +1246,7 @@ class NetLicensingDemo
 
             if (!$this->license) throw new Exception('License not found');
 
-            LicenseService::delete($this->context, $this->license->getNumber());
+            $this->retryThrottled(fn() => LicenseService::delete($this->context, $this->license->getNumber()));
 
             //output
             $this->success('LicenseService::delete');
@@ -1235,7 +1266,7 @@ class NetLicensingDemo
             $transaction->setStatus('PENDING');
             $transaction->setSource('SHOP');
 
-            $this->transaction = TransactionService::create($this->context, $transaction);
+            $this->transaction = $this->retryThrottled(fn() => TransactionService::create($this->context, $transaction));
 
             //output
             $headers = ['Number', 'Status'];
@@ -1259,7 +1290,7 @@ class NetLicensingDemo
 
             if (!$this->transaction) throw new Exception('Transaction not found');
 
-            $this->transaction = NetLicensing\TransactionService::get($this->context, $this->transaction->getNumber());
+            $this->transaction = $this->retryThrottled(fn() => NetLicensing\TransactionService::get($this->context, $this->transaction->getNumber()));
 
             //output
             $headers = ['Number', 'Status'];
@@ -1281,7 +1312,7 @@ class NetLicensingDemo
     {
         try {
 
-            $transactions = TransactionService::getList($this->context);
+            $transactions = $this->retryThrottled(fn() => TransactionService::getList($this->context));
 
             $headers = ['Number', 'Status'];
 
@@ -1313,7 +1344,7 @@ class NetLicensingDemo
 
             $this->transaction->setStatus('CLOSED');
 
-            $this->transaction = TransactionService::update($this->context, $this->transaction->getNumber(), $this->transaction);
+            $this->transaction = $this->retryThrottled(fn() => TransactionService::update($this->context, $this->transaction->getNumber(), $this->transaction));
 
             //output
             $headers = ['Number', 'Status'];
@@ -1340,9 +1371,9 @@ class NetLicensingDemo
             $token->setTokenType('SHOP');
             $token->setLicenseeNumber($this->licensee->getNumber());
 
-            $this->token = TokenService::create($this->context, $token);
+            $this->token = $this->retryThrottled(fn() => TokenService::create($this->context, $token));
             $number = $this->token->getNumber();
-            $this->cleanups["token $number"] = fn() => TokenService::delete($this->context, $number);
+            $this->cleanups["token $number"] = fn() => $this->retryThrottled(fn() => TokenService::delete($this->context, $number));
 
             //output
             $headers = ['Number', 'Type', 'Expiration Time'];
@@ -1367,7 +1398,7 @@ class NetLicensingDemo
 
             if (!$this->token) throw new Exception('Token not found');
 
-            $this->token = TokenService::get($this->context, $this->token->getNumber());
+            $this->token = $this->retryThrottled(fn() => TokenService::get($this->context, $this->token->getNumber()));
 
             //output
             $headers = ['Number', 'Type', 'Expiration Time'];
@@ -1390,7 +1421,7 @@ class NetLicensingDemo
     {
         try {
 
-            $tokens = TokenService::getList($this->context);
+            $tokens = $this->retryThrottled(fn() => TokenService::getList($this->context));
 
             $headers = ['Number', 'Type', 'Expiration Time'];
 
@@ -1421,7 +1452,7 @@ class NetLicensingDemo
 
             if (!$this->token) throw new Exception('Token not found');
 
-            TokenService::delete($this->context, $this->token->getNumber());
+            $this->retryThrottled(fn() => TokenService::delete($this->context, $this->token->getNumber()));
             unset($this->cleanups['token ' . $this->token->getNumber()]);
 
             //output
@@ -1436,7 +1467,7 @@ class NetLicensingDemo
     public function getPaymentMethod()
     {
         try {
-            $paymentMethod = PaymentMethodService::get($this->context, 'PAYPAL');
+            $paymentMethod = $this->retryThrottled(fn() => PaymentMethodService::get($this->context, 'PAYPAL'));
 
             //output
             $headers = ['Number'];
@@ -1456,7 +1487,7 @@ class NetLicensingDemo
     public function listPaymentMethod()
     {
         try {
-            $paymentMethods = PaymentMethodService::getList($this->context);
+            $paymentMethods = $this->retryThrottled(fn() => PaymentMethodService::getList($this->context));
 
             //output
             $headers = ['Number'];

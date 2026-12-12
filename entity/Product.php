@@ -161,6 +161,9 @@ class Product extends BaseEntity
             $map['discount'] = '';
         }
 
+        // set by NetLicensing, not sent back
+        unset($map['inUse']);
+
         return $map;
     }
 }

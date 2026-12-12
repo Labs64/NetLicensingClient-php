@@ -116,4 +116,14 @@ class LicenseTemplate extends BaseEntity
     {
         return $this->licenses;
     }
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // set by NetLicensing, not sent back
+        unset($map['inUse'], $map['productModuleName']);
+
+        return $map;
+    }
+
 }

@@ -13,6 +13,7 @@ use NetLicensing\PaymentMethod;
 use NetLicensing\Product;
 use NetLicensing\ProductDiscount;
 use NetLicensing\ProductModule;
+use NetLicensing\Token;
 use NetLicensing\Transaction;
 use PHPUnit\Framework\TestCase;
 
@@ -85,6 +86,51 @@ class ModelTest extends TestCase
         $this->assertFalse($license->isDirty('number'));
         $this->assertSame(['active' => 'false'], $license->getDirty());
         $this->assertSame('true', $license->getOriginal('active'));
+    }
+
+    public function testLicenseDoesNotSendReadOnlyProperties()
+    {
+        $license = new License([
+            'number' => 'LC1',
+            'name' => 'License',
+            'price' => '10.00',
+            'currency' => 'EUR',
+            'productModuleNumber' => 'PM1',
+            'inUse' => 'false',
+        ]);
+
+        $this->assertSame(['number' => 'LC1', 'name' => 'License'], $license->asPropertiesMap());
+    }
+
+    public function testTransactionSendsPaymentMethodButNoReadOnlyProperties()
+    {
+        $transaction = new Transaction([
+            'active' => true,
+            'number' => 'TR1',
+            'status' => 'PENDING',
+            'grandTotal' => '10.00',
+            'datecreated' => '2026-01-01T00:00:00Z',
+            'dateclosed' => '2026-01-02T00:00:00Z',
+            'paymentMethod' => 'PAYPAL',
+        ]);
+
+        $this->assertSame(
+            ['active' => 'true', 'number' => 'TR1', 'status' => 'PENDING', 'grandTotal' => 10.0, 'paymentMethod' => 'PAYPAL'],
+            $transaction->asPropertiesMap()
+        );
+    }
+
+    public function testTokenDoesNotSendReadOnlyProperties()
+    {
+        $token = new Token([
+            'tokenType' => 'SHOP',
+            'shopURL' => 'https://shop.example.com',
+            'vendorNumber' => 'V1',
+            'oAuth' => 'x',
+            'customerPortalURL' => 'https://portal.example.com',
+        ]);
+
+        $this->assertSame(['tokenType' => 'SHOP'], $token->asPropertiesMap());
     }
 
     public function testUndefinedEntityMethodThrows()

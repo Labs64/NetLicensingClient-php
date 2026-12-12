@@ -115,6 +115,16 @@ class Transaction extends BaseEntity
         return $this->getProperty(Constants::TRANSACTION_DATE_CLOSED, $default);
     }
 
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // NetLicensing sets the created and closed dates and ignores them in requests.
+        unset($map['datecreated'], $map['dateclosed'], $map['inUse']);
+
+        return $map;
+    }
+
     public function getLicenseTransactionJoins(): array
     {
         return $this->licenseTransactionJoins;

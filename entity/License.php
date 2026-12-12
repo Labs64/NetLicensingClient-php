@@ -127,4 +127,15 @@ class License extends BaseEntity
         $this->licenseTransactionJoins = $licenseTransactionJoins;
         return $this;
     }
+
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // NetLicensing copies price and currency from the template and derives productModuleNumber;
+        // sending them back on update duplicates productModuleNumber.
+        unset($map['price'], $map['currency'], $map['productModuleNumber'], $map['inUse']);
+
+        return $map;
+    }
 }

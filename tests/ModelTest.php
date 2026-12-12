@@ -87,6 +87,20 @@ class ModelTest extends TestCase
         $this->assertSame('true', $license->getOriginal('active'));
     }
 
+    public function testLicenseDoesNotSendReadOnlyProperties()
+    {
+        $license = new License([
+            'number' => 'LC1',
+            'name' => 'License',
+            'price' => '10.00',
+            'currency' => 'EUR',
+            'productModuleNumber' => 'PM1',
+            'inUse' => 'false',
+        ]);
+
+        $this->assertSame(['number' => 'LC1', 'name' => 'License'], $license->asPropertiesMap());
+    }
+
     public function testUndefinedEntityMethodThrows()
     {
         $this->expectException(BadMethodCallException::class);

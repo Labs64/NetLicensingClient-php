@@ -68,4 +68,14 @@ class Token extends BaseEntity
     protected array $casts = [
         'active' => 'boolean_string',
     ];
+
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // NetLicensing sets these; vendorNumber comes from the credentials.
+        unset($map['shopURL'], $map['vendorNumber'], $map['oAuth'], $map['customerPortalURL']);
+
+        return $map;
+    }
 }

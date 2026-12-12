@@ -13,6 +13,7 @@ use NetLicensing\PaymentMethod;
 use NetLicensing\Product;
 use NetLicensing\ProductDiscount;
 use NetLicensing\ProductModule;
+use NetLicensing\Token;
 use NetLicensing\Transaction;
 use PHPUnit\Framework\TestCase;
 
@@ -117,6 +118,19 @@ class ModelTest extends TestCase
             ['active' => 'true', 'number' => 'TR1', 'status' => 'PENDING', 'grandTotal' => 10.0, 'paymentMethod' => 'PAYPAL'],
             $transaction->asPropertiesMap()
         );
+    }
+
+    public function testTokenDoesNotSendReadOnlyProperties()
+    {
+        $token = new Token([
+            'tokenType' => 'SHOP',
+            'shopURL' => 'https://shop.example.com',
+            'vendorNumber' => 'V1',
+            'oAuth' => 'x',
+            'customerPortalURL' => 'https://portal.example.com',
+        ]);
+
+        $this->assertSame(['tokenType' => 'SHOP'], $token->asPropertiesMap());
     }
 
     public function testUndefinedEntityMethodThrows()

@@ -101,7 +101,7 @@ class ModelTest extends TestCase
         $this->assertSame(['number' => 'LC1', 'name' => 'License'], $license->asPropertiesMap());
     }
 
-    public function testTransactionDoesNotSendReadOnlyProperties()
+    public function testTransactionSendsPaymentMethodButNoReadOnlyProperties()
     {
         $transaction = new Transaction([
             'active' => true,
@@ -114,7 +114,7 @@ class ModelTest extends TestCase
         ]);
 
         $this->assertSame(
-            ['active' => 'true', 'number' => 'TR1', 'status' => 'PENDING', 'grandTotal' => 10.0],
+            ['active' => 'true', 'number' => 'TR1', 'status' => 'PENDING', 'grandTotal' => 10.0, 'paymentMethod' => 'PAYPAL'],
             $transaction->asPropertiesMap()
         );
     }

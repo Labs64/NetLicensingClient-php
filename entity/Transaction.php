@@ -119,9 +119,8 @@ class Transaction extends BaseEntity
     {
         $map = parent::asPropertiesMap();
 
-        // Created/closed dates and the payment method are set by NetLicensing; sending them back
-        // on update is rejected or stored twice.
-        unset($map['datecreated'], $map['dateclosed'], $map['paymentMethod'], $map['inUse']);
+        // NetLicensing sets the created and closed dates and ignores them in requests.
+        unset($map['datecreated'], $map['dateclosed'], $map['inUse']);
 
         return $map;
     }

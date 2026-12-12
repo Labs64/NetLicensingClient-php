@@ -68,4 +68,14 @@ class Bundle extends BaseEntity
     {
         return array_values(array_filter(array_map('trim', explode(',', (string)$value)), 'strlen'));
     }
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // set by NetLicensing, not sent back
+        unset($map['productNumber'], $map['staleLicenseTemplateNumbers']);
+
+        return $map;
+    }
+
 }

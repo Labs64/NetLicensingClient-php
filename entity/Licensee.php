@@ -92,4 +92,14 @@ class Licensee extends BaseEntity
         $this->licenses = $licenses;
         return $this;
     }
+    public function asPropertiesMap(): array
+    {
+        $map = parent::asPropertiesMap();
+
+        // set by NetLicensing, not sent back
+        unset($map['inUse']);
+
+        return $map;
+    }
+
 }
